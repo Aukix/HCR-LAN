@@ -299,6 +299,96 @@ export class Renderer {
     }
   }
 
+  // Esteet: kivet, jää, rungot, kannot, kraatterit (+ meteoriitit), suonsilmät ja sillat
+  obstacles(T, stage, x0, x1, world) {
+    if (!stage.obst) return;
+    const ctx = this.ctx, C = stage.colors, now = performance.now() / 1000;
+    for (const o of T.obstsIn(x0 - 6, x1 + 6)) {
+      const L = o.c - o.w / 2, R = o.c + o.w / 2;
+      const gy = x => T.raw0(x); // maanpinta ilman estettä
+      switch (o.type) {
+        case 'rock': case 'ice': {
+          const pts = [], n = 9;
+          for (let i = 0; i <= n; i++) {
+            const t = i / n, x = L - 0.08 + (o.w + 0.16) * t;
+            const j = (hash32(i, (o.v * 1e6) | 0) - 0.5) * 0.12 * o.h * (o.type === 'ice' ? 2 : 1);
+            pts.push([x, T.height(x) + 0.06 + (i && i < n ? j : -0.05)]);
+          }
+          const base = o.type === 'ice' ? '#a9dcf2' : (C.rock || shade(C.stone, 0.08));
+          pts.push([R + 0.08, gy(R) - 0.2], [L - 0.08, gy(L) - 0.2]);
+          poly(ctx, pts, base, shade(base, -0.45), 0.07);
+          // valo ja varjo
+          poly(ctx, pts.slice(1, 5).concat([[o.c - o.w * 0.1, gy(o.c) + o.h * 0.35]]), shade(base, 0.25));
+          if (o.type === 'ice') line(ctx, [[o.c - o.w * 0.2, gy(o.c) + o.h * 0.2], [o.c + o.w * 0.05, gy(o.c) + o.h * 0.75]], 'rgba(255,255,255,0.8)', 0.06);
+          else circle(ctx, o.c + o.w * 0.18, gy(o.c) + o.h * 0.45, o.h * 0.08, shade(base, -0.25));
+          break;
+        }
+        case 'log': {
+          const r = o.w / 2, cy = gy(o.c) + o.h - r + 0.02;
+          circle(ctx, o.c, cy, r, '#8d5a32', '#3e2410', 0.07);
+          circle(ctx, o.c, cy, r * 0.68, '#c89a64');
+          ctx.strokeStyle = '#8d6038'; ctx.lineWidth = 0.035;
+          for (const k of [0.5, 0.3]) { ctx.beginPath(); ctx.arc(o.c, cy, r * k, 0, 7); ctx.stroke(); }
+          if (o.v > 0.5) { line(ctx, [[o.c + r * 0.6, cy + r * 0.6], [o.c + r * 1.1, cy + r * 1.3]], '#6d4528', 0.07); circle(ctx, o.c + r * 1.15, cy + r * 1.4, 0.16, '#3f8a34'); }
+          break;
+        }
+        case 'stump': {
+          const w = o.w * 0.78, y0 = gy(o.c) - 0.1, top = T.height(o.c);
+          poly(ctx, [[o.c - w / 2 - 0.15, y0], [o.c - w / 2, top - 0.05], [o.c + w / 2, top - 0.05], [o.c + w / 2 + 0.15, y0]], '#7a4e2a', '#3a2412', 0.06);
+          ctx.beginPath(); ctx.ellipse(o.c, top - 0.04, w / 2, 0.1, 0, 0, 7); ctx.fillStyle = '#d2a56e'; ctx.fill();
+          ctx.strokeStyle = '#3a2412'; ctx.lineWidth = 0.04; ctx.stroke();
+          if (o.v > 0.4) { line(ctx, [[o.c + w * 0.2, top], [o.c + w * 0.35, top + 0.55]], '#5d4037', 0.06); circle(ctx, o.c + w * 0.37, top + 0.62, 0.2, '#43a047'); }
+          break;
+        }
+        case 'crater': {
+          const hit = world.craterHits?.get(o.c);
+          if (o.meteor && hit != null) {
+            const age = (world.time || 0) - hit, glow = Math.max(0, 1 - age / 6);
+            const fy = T.height(o.c);
+            circle(ctx, o.c, fy + 0.45, 0.6, '#3b2d2a', '#1a1210', 0.06);
+            circle(ctx, o.c - 0.15, fy + 0.6, 0.18, '#5a4640');
+            if (glow > 0) { circle(ctx, o.c, fy + 0.45, 0.45, `rgba(255,120,30,${0.7 * glow})`); if (Math.random() < glow * 0.5) this.emit(o.c + (Math.random() - 0.5), fy + 0.9, (Math.random() - 0.5) * 0.4, 0.8, '#777', 0.18, 1.2); }
+          }
+          break;
+        }
+        case 'bog': {
+          const lv = Math.min(gy(o.a), gy(o.b)) - 0.18;
+          if (!o.bridge) {
+          ctx.beginPath(); ctx.moveTo(o.a - 0.3, lv);
+          for (let x = o.a - 0.3; x <= o.b + 0.3; x += 0.25) ctx.lineTo(x, Math.min(lv, T.height(x) + 0.02));
+          ctx.lineTo(o.b + 0.3, lv); ctx.closePath();
+          ctx.fillStyle = 'rgba(52,62,30,0.92)'; ctx.fill();
+          for (let i = 0; i < 3; i++) { const bx = o.a + 0.8 + ((i * 2.1 + now * 0.35) % Math.max(1, o.w - 1.6)); line(ctx, [[bx, lv - 0.02], [bx + 0.5, lv - 0.02]], 'rgba(170,190,120,0.5)', 0.04); }
+          for (const ex of [o.a - 0.2, o.b + 0.2]) for (let i = 0; i < 3; i++) { const xx = ex + (i - 1) * 0.18, hh = 0.7 + hash32(i, (ex * 10) | 0) * 0.6; line(ctx, [[xx, lv - 0.1], [xx + 0.05, lv + hh]], '#6b7a3a', 0.05); }
+          }
+          if (o.bridge) { // pitkospuut: lankut suon pinnassa
+            const xa = o.a - 0.6, xb = o.b + 0.6, pts = [];
+            for (let x = xa; x <= xb + 0.01; x += 0.25) pts.push([x, T.height(x) - 0.12]);
+            for (let x = xb; x >= xa - 0.01; x -= 0.25) pts.push([x, T.height(x) - 0.75]);
+            poly(ctx, pts, 'rgba(52,62,30,0.95)');
+            for (let i = 0; i < 4; i++) { const bx = xa + 0.6 + ((i * 1.9 + now * 0.3) % Math.max(1, o.w)); line(ctx, [[bx, T.height(bx) - 0.2], [bx + 0.45, T.height(bx) - 0.2]], 'rgba(170,190,120,0.5)', 0.04); }
+            ctx.beginPath(); ctx.moveTo(xa, T.height(xa) - 0.06); ctx.lineTo(xb, T.height(xb) - 0.06);
+            ctx.strokeStyle = '#3a2412'; ctx.lineWidth = 0.26; ctx.stroke();
+            ctx.strokeStyle = '#b07d48'; ctx.lineWidth = 0.17; ctx.stroke();
+            for (let x = xa + 0.9; x < xb - 0.5; x += 1.9) line(ctx, [[x, T.height(x) - 0.2], [x + 0.06, T.height(x) - 0.75]], '#5b3d27', 0.1);
+            for (const ex of [xa, xb]) for (let i = 0; i < 3; i++) { const xx = ex + (i - 1) * 0.2; line(ctx, [[xx, T.height(xx) - 0.2], [xx + 0.06, T.height(xx) + 0.6 + i * 0.25]], '#6b7a3a', 0.05); }
+          }
+          break;
+        }
+      }
+    }
+    // putoavat meteoriitit
+    for (const m of world.meteors || []) {
+      const t = Math.min(1, m.t / m.T), x = m.sx + (m.tx - m.sx) * t, y = m.sy + (m.ty - m.sy) * t;
+      const dx = m.tx - m.sx, dy = m.ty - m.sy, l = Math.hypot(dx, dy);
+      const g = ctx.createLinearGradient(x, y, x - dx / l * 6, y - dy / l * 6);
+      g.addColorStop(0, 'rgba(255,200,80,0.9)'); g.addColorStop(1, 'rgba(255,80,20,0)');
+      ctx.strokeStyle = g; ctx.lineWidth = 0.9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx / l * 6, y - dy / l * 6); ctx.stroke();
+      circle(ctx, x, y, 0.55, '#4a3530', '#ff9a40', 0.12);
+    }
+  }
+
   // Yö/kaivos: pimeys ja valot (ajovalot, lyhdyt)
   night(world, level) {
     const { W, H, cam } = this;
@@ -421,6 +511,7 @@ export class Renderer {
     this.lights = [];
     this.deco(T, stage, x0, x1);
     this.terrain(T, stage, x0, x1);
+    this.obstacles(T, stage, x0, x1, world);
     this.signs(T, x0, x1, labels);
     if (world.mode === 'race' && world.raceLen < x1 + 10) this.finish(T, world.raceLen);
     if (P) this.pickups(P, x0, x1, world.time);

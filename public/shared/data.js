@@ -4,6 +4,7 @@ export const STAGES = {
   niitty: {
     name: 'Niitty', desc: 'Vihreitä kumpuja – hyvä aloituskenttä.',
     gravity: 9.81, grip: 1.0, trend: 0.0,
+    obst: { rock: 0.28 },
     octaves: [
       { wl: 70, a: 5.5, g: 0.004, max: 20 },
       { wl: 26, a: 2.2, g: 0.0025, max: 7 },
@@ -15,6 +16,7 @@ export const STAGES = {
   aavikko: {
     name: 'Aavikko', desc: 'Isoja dyynejä ja liukasta hiekkaa.',
     gravity: 9.81, grip: 0.8, trend: 0.0,
+    obst: { rock: 0.3 },
     octaves: [
       { wl: 95, a: 5, g: 0.004, max: 24, ridge: true },
       { wl: 32, a: 1.5, g: 0.002, max: 6 },
@@ -26,6 +28,7 @@ export const STAGES = {
   tunturi: {
     name: 'Tunturi', desc: 'Lunta ja jäätä – pito on huono!',
     gravity: 9.81, grip: 0.5, trend: 0.0,
+    obst: { rock: 0.32 },
     octaves: [
       { wl: 65, a: 4.5, g: 0.004, max: 18 },
       { wl: 22, a: 1.8, g: 0.003, max: 6 },
@@ -39,6 +42,7 @@ export const STAGES = {
     coinMul: 1.5,
     gravity: 9.81, grip: 1.05, trend: 0.05,
     late: 0.55, // jo valmiiksi jyrkkä: vaikeutuu loivemmin
+    obst: { rock: 0.38 },
     octaves: [
       { wl: 55, a: 6, g: 0.006, max: 26 },
       { wl: 18, a: 2, g: 0.003, max: 6 },
@@ -50,6 +54,7 @@ export const STAGES = {
   kuu: {
     name: 'Kuu', desc: 'Matala painovoima – lennä pitkälle!',
     gravity: 3.0, grip: 0.9, trend: 0.0,
+    obst: { rock: 0.22, crater: 0.22 },
     octaves: [
       { wl: 90, a: 7, g: 0.005, max: 30 },
       { wl: 24, a: 2.5, g: 0.003, max: 8, ridge: true },
@@ -71,22 +76,25 @@ export const STAGES = {
     name: 'Kaivos', desc: 'Maanalainen kaivos – varo kattoa, ettei pää kolahda!',
     coinMul: 1.4,
     gravity: 9.81, grip: 1.0, trend: 0.0,
+    obst: { rock: 0.34 },
     octaves: [{ wl: 45, a: 3.5, g: 0.004, max: 12 }, { wl: 14, a: 1, g: 0.002, max: 3 }, { wl: 5, a: 0.2, g: 0, max: 0.3 }],
     ceiling: { gap: 7.5, vary: 2.2 },
     colors: { sky: ['#140d08', '#2e2118'], far: '#2a1d14', mid: '#3a2a1e', ground: '#5c4330', groundDark: '#2a1e15', top: '#7a5b40', topDark: '#4f3a28', stone: '#8a6a4a', dust: '#8a6a4a', ceil: '#3b2b1f' },
     deco: 'lantern', night: 0.72, zoom: 1,
   },
   suo: {
-    name: 'Suo', desc: 'Upottava muta jarruttaa menoa – pidä vauhti yllä!',
+    name: 'Suo', desc: 'Upottavia suonsilmiä, pitkospuita ja kaatuneita puita – pidä vauhti yllä!',
     coinMul: 1.3,
     gravity: 9.81, grip: 0.8, drag: 1.3, trend: 0.0,
-    octaves: [{ wl: 60, a: 3, g: 0.004, max: 12 }, { wl: 20, a: 1.2, g: 0.002, max: 4 }, { wl: 6, a: 0.3, g: 0.001, max: 0.8 }],
+    obst: { bog: 0.5, log: 0.15, bridge: 0.4 },
+    octaves: [{ wl: 95, a: 2.5, g: 0.003, max: 8 }, { wl: 28, a: 0.8, g: 0.0015, max: 2.6 }, { wl: 6, a: 0.25, g: 0.001, max: 0.6 }],
     colors: { sky: ['#8aa1a0', '#dde6db'], far: '#7f9a86', mid: '#62806a', ground: '#4f3d2a', groundDark: '#2a2016', top: '#5d4b2e', topDark: '#3b3020', stone: '#6e5a40', dust: '#5a4a30' },
     deco: 'reed', zoom: 1,
   },
   mars: {
-    name: 'Mars', desc: 'Punainen planeetta: kevyt painovoima ja isot dyynit.',
+    name: 'Mars', desc: 'Punainen planeetta: kevyt painovoima, kraattereita ja putoavia meteoriitteja!',
     gravity: 3.71, grip: 0.85, trend: 0.0,
+    obst: { rock: 0.22, crater: 0.3, meteor: 0.75 },
     octaves: [{ wl: 85, a: 6, g: 0.005, max: 26, ridge: true }, { wl: 28, a: 2, g: 0.003, max: 7 }, { wl: 8, a: 0.3, g: 0.0005, max: 0.6 }],
     colors: { sky: ['#c96a3c', '#f4c7a2'], far: '#b85d36', mid: '#9c4a2a', ground: '#a4512c', groundDark: '#5a2914', top: '#d0703e', topDark: '#a4512c', stone: '#7a3a1e', dust: '#e09a6a' },
     deco: 'rock', zoom: 0.9, sun: true,
@@ -95,6 +103,7 @@ export const STAGES = {
     name: 'Tulivuori', desc: 'Laavakuoppia – hyppää yli tai palat!',
     coinMul: 1.5,
     gravity: 9.81, grip: 1.0, trend: 0.0,
+    obst: { rock: 0.22 },
     octaves: [{ wl: 60, a: 4, g: 0.004, max: 14 }, { wl: 20, a: 1.5, g: 0.002, max: 4 }],
     pits: { start: 110, every: 115, kick: 10, kickH: 1.8, depth: 5, w0: 5, wInc: 0.003, wMax: 12 },
     colors: { sky: ['#2a0808', '#d1542a'], far: '#4a1f1a', mid: '#2e1a17', ground: '#3a2a26', groundDark: '#140d0c', top: '#5a4038', topDark: '#2a1d1a', stone: '#6a4a40', dust: '#777777' },
@@ -110,22 +119,25 @@ export const STAGES = {
   yoajo: {
     name: 'Yöajo', desc: 'Pilkkopimeää – vain ajovalot näyttävät tien.',
     gravity: 9.81, grip: 1.0, trend: 0.0,
+    obst: { rock: 0.25 },
     octaves: [{ wl: 70, a: 5, g: 0.004, max: 18 }, { wl: 24, a: 2, g: 0.0025, max: 6 }, { wl: 8, a: 0.25, g: 0.0008, max: 0.9 }],
     colors: { sky: ['#03050f', '#141d3d'], far: '#121a33', mid: '#18243f', ground: '#3b2a1a', groundDark: '#140e08', top: '#2f6b2a', topDark: '#1d4a1a', stone: '#4a3a2a', dust: '#666666' },
     deco: 'tree', night: 0.88, stars: true, moon: true, zoom: 1,
   },
   jaatikko: {
-    name: 'Jäätikkö', desc: 'Peilijäätä – pito on lähes olematon!',
+    name: 'Jäätikkö', desc: 'Peilijäätä ja jäälohkareita – pito on lähes olematon!',
     coinMul: 1.5,
     gravity: 9.81, grip: 0.32, trend: 0.0,
+    obst: { ice: 0.32 },
     octaves: [{ wl: 60, a: 6, g: 0.005, max: 20 }, { wl: 22, a: 2, g: 0.003, max: 6 }],
     colors: { sky: ['#9fd3f0', '#f0fbff'], far: '#cde8f5', mid: '#afd6ea', ground: '#7fb3d0', groundDark: '#2f5f7f', top: '#e8f8ff', topDark: '#9fd0ea', stone: '#b8e0f2', dust: '#ffffff' },
     deco: 'crystal', zoom: 1, sun: true,
   },
   metsa: {
-    name: 'Metsä', desc: 'Juurakkoista ja kuoppaista metsäpolkua.',
+    name: 'Metsä', desc: 'Metsäpolku täynnä kaatuneita puita, kantoja ja kiviä.',
     coinMul: 1.2,
     gravity: 9.81, grip: 1.0, trend: 0.0,
+    obst: { log: 0.26, stump: 0.3, rock: 0.14 },
     octaves: [{ wl: 55, a: 4, g: 0.004, max: 16 }, { wl: 15, a: 1.2, g: 0.002, max: 3.5 }, { wl: 3, a: 0.18, g: 0.0003, max: 0.45 }],
     colors: { sky: ['#7cb8d8', '#d6efe0'], far: '#4f8a5a', mid: '#3a7046', ground: '#5b3b22', groundDark: '#24170c', top: '#4a8a2a', topDark: '#2e6a1c', stone: '#7a5a3a', dust: '#7a5a3a' },
     deco: 'forest', zoom: 1, sun: true,

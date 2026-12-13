@@ -596,6 +596,7 @@ function startGame(m, spectate) {
     fuel: 1, fuelRate: car ? params.fuelUse / FUEL_SECONDS : 0,
     coinsRun: 0, coinsPending: 0, coinSendT: 1, maxX: 0, done: false, endT: 0, endReason: null,
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
+    meteors: [], meteorDone: new Set(), craterHits: new Map(),
     best: S.profile?.best?.[st.stage] || 0,
   };
   if (car) { R.cam.x = car.x + 4; R.cam.y = car.y + 1; }
@@ -685,6 +686,34 @@ function updateGame(dt) {
       let hit = Math.hypot(f.x - car.x, f.y - car.y) < 1.8;
       for (const w of car.wh) if (Math.hypot(f.x - w.x, f.y - w.y) < w.r + 0.7) hit = true;
       if (hit) { f.taken = true; g.fuel = 1; snd.fuel(); toast('Tankki täynnä!', '#ff8a80', 1.3); }
+    }
+    // meteoriitit (Mars): putoavat kraatteriin, kun auto lähestyy; lähellä osuva isku heittää autoa
+    if (g.stage.obst?.meteor) {
+      for (const o of g.T.obstsIn(car.x + 10, car.x + 36)) {
+        if (o.type !== 'crater' || !o.meteor || g.meteorDone.has(o.c) || car.x < o.c - 34) continue;
+        g.meteorDone.add(o.c);
+        const ty = g.T.height(o.c) + 0.3;
+        g.meteors.push({ tx: o.c, ty, sx: o.c + 16 + Math.random() * 8, sy: ty + 34, t: 0, T: 1.35 });
+        toast('☄️ Meteoriitti!', '#ffab40', 1.2);
+      }
+      for (const m of g.meteors) {
+        m.t += dt;
+        if (Math.random() < 0.8) R.emit(m.sx + (m.tx - m.sx) * (m.t / m.T), m.sy + (m.ty - m.sy) * (m.t / m.T), (Math.random() - 0.5) * 2, 1, Math.random() < 0.5 ? '#ffb74d' : '#ff7043', 0.2, 0.5);
+        if (m.t >= m.T && !m.hit) {
+          m.hit = true;
+          g.craterHits.set(m.tx, g.time);
+          for (let i = 0; i < 40; i++) R.emit(m.tx, m.ty, (Math.random() - 0.5) * 14, 3 + Math.random() * 9, ['#ff9800', '#ffeb3b', '#6d4c41', '#8d6e63'][i % 4], 0.22, 1.1);
+          snd.crash(); vib(120);
+          const d = Math.hypot(car.x - m.tx, car.y - m.ty);
+          if (d < 7 && !car.crashed) { // paineaalto
+            const f = (1 - d / 7), dir = Math.sign(car.x - m.tx) || 1;
+            const kx = dir * 7 * f, ky = 8 * f;
+            car.vx += kx; car.vy += ky; car.w += -dir * 2.2 * f;
+            for (const w of car.wh) { w.vx += kx; w.vy += ky; }
+          }
+        }
+      }
+      g.meteors = g.meteors.filter(m => m.t < m.T + 0.1);
     }
     // ilmalennot, voltit ja kerroin
     if (!car.groundedAny && !car.crashed) {
@@ -952,7 +981,7 @@ function frame(now) {
     updateCamera(dt, target, g.stage);
     const car = g.car;
     R.draw({
-      T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time,
+      T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
       me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })) } } : null,
       ghosts,
     }, dt);

@@ -31,6 +31,8 @@ export function lateHard(x) {
   return smooth01((x - LATE.start) / LATE.len) + Math.min(0.6, Math.max(0, x - LATE.start - LATE.len) / 8000);
 }
 
+export const OBST_SEG = 28, BOG_DRAG = 4.5;
+
 export class Terrain {
   constructor(stageId, seed) {
     this.stageId = stageId;
@@ -89,13 +91,104 @@ export class Terrain {
   }
   // Turvallinen uudelleensyntymäkohta (ei hyppyrin tai kuopan päällä)
   safeX(x) {
+    if (this.stage.obst) { const o = this.obstAt(x) || this.obstAt(x + 3) || this.obstAt(x + 6); if (o) x = o.c - o.w / 2 - 5; }
     const pit = this.pitAt(x) || this.pitAt(x + 6);
     if (pit) return pit.a - pit.kick - 6;
     const rp = this.rampAt(x) || this.rampAt(x + 4);
     if (rp) return rp.p - 5;
     return x;
   }
+  // ---------- esteet (kivet, rungot, kannot, jää, kraatterit, suonsilmät) ----------
+  // Yksi mahdollinen este per OBST_SEG metrin pätkä; sama siemen → sama rata kaikilla pelaajilla.
+  obstK(k) {
+    const cfg = this.stage.obst;
+    if (!cfg || k < 3) return null;
+    const oc = (this.oc ||= new Map());
+    if (oc.has(k)) return oc.get(k);
+    let o = null;
+    const r = (n) => hash32(k * 7 + n, this.seed + 4049);
+    const c = k * OBST_SEG + 7 + r(1) * (OBST_SEG - 14);
+    const grow = Math.min(1.7, 0.55 + c / 2500); // enemmän ja isompia matkan myötä
+    const types = Object.entries(cfg).filter(([t]) => t !== 'bridge' && t !== 'meteor');
+    let roll = r(2), pick = null;
+    for (const [t, p] of types) { const pp = p * grow; if (roll < pp) { pick = t; break; } roll -= pp; }
+    const nearRamp = this.stage.ramps && (this.rampAt(c - 10) || this.rampAt(c) || this.rampAt(c + 10));
+    const nearPit = this.stage.pits && (this.pitAt(c - 12) || this.pitAt(c) || this.pitAt(c + 12));
+    if (pick && !nearRamp && !nearPit) {
+      const big = Math.min(1.5, 0.8 + c / 5000) * (0.85 + r(3) * 0.3);
+      switch (pick) {
+        case 'rock': o = { type: 'rock', c, w: (1.4 + r(4) * 0.9) * big, h: (0.32 + r(5) * 0.35) * big, v: r(6) }; break;
+        case 'ice': o = { type: 'ice', c, w: (1.5 + r(4) * 1.0) * big, h: (0.35 + r(5) * 0.35) * big, v: r(6) }; break;
+        case 'log': o = { type: 'log', c, w: 1.0 + r(4) * 0.3, h: 0.42 + r(5) * 0.12, v: r(6) }; break;
+        case 'stump': o = { type: 'stump', c, w: 0.95, h: 0.5 + r(5) * 0.25 * big, v: r(6) }; break;
+        case 'crater': o = { type: 'crater', c, w: (6.5 + r(4) * 3.5) * Math.min(1.3, big), h: 0.9 + r(5) * 0.7, rim: 0.35 + r(7) * 0.25,
+          meteor: r(8) < (cfg.meteor || 0), v: r(6) }; break;
+        case 'bog': {
+          const w = (5 + r(4) * 4) * Math.min(1.25, big);
+          // vain tasaiselle maalle (muuten vesi ei näytä luonnolliselta) – rinteessä tilalle kaatunut puu
+          const ya = this.raw0(c - w / 2), yb = this.raw0(c + w / 2), ym = this.raw0(c);
+          if (Math.abs(ya - yb) < 0.8 && Math.abs(ym - (ya + yb) / 2) < 0.7)
+            o = { type: 'bog', c, w, a: c - w / 2, b: c + w / 2, h: 0.75 + r(5) * 0.3, bridge: r(9) < (cfg.bridge || 0), v: r(6) };
+          else if (cfg.log) o = { type: 'log', c, w: 1.0 + r(4) * 0.3, h: 0.42 + r(5) * 0.12, v: r(6) };
+          break;
+        }
+      }
+    }
+    oc.set(k, o);
+    return o;
+  }
+  obstAt(x) {
+    const k = Math.floor(x / OBST_SEG);
+    for (const kk of [k, k - 1, k + 1]) {
+      const o = this.obstK(kk);
+      if (o && Math.abs(x - o.c) <= o.w / 2 + (o.type === 'crater' ? o.w * 0.2 : 0)) return o;
+    }
+    return null;
+  }
+  obstsIn(x0, x1) {
+    const out = [];
+    for (let k = Math.floor(x0 / OBST_SEG) - 1; k <= Math.floor(x1 / OBST_SEG) + 1; k++) { const o = this.obstK(k); if (o) out.push(o); }
+    return out;
+  }
+  obstH(x, o, h0) {
+    const u = (x - o.c) / (o.w / 2), au = Math.abs(u);
+    switch (o.type) {
+      case 'rock': case 'ice': case 'log':
+        return au < 1 ? o.h * Math.pow(1 - u * u, o.type === 'log' ? 0.5 : 0.6) : 0;
+      case 'stump':
+        return au < 1 ? o.h * Math.pow(1 - Math.pow(au, 4), 0.5) : 0;
+      case 'crater': // kuoppa + reunavallit
+        return (au < 1 ? -o.h * (1 - u * u) : 0) + o.rim * Math.exp(-(((au - 1) / 0.28) ** 2));
+      case 'bog': {
+        if (o.bridge) return null; // silta käsitellään raw():ssa
+        const e = Math.min(x - o.a, o.b - x);
+        return e > 0 ? -o.h * smooth01(e / 1.4) : 0;
+      }
+    }
+    return 0;
+  }
+  // Suonsilmän lisävastus (ei sillan kohdalla)
+  dragAt(x) {
+    if (!this.stage.obst?.bog) return 0;
+    const o = this.obstAt(x);
+    return o && o.type === 'bog' && !o.bridge && x > o.a + 0.4 && x < o.b - 0.4 ? BOG_DRAG : 0;
+  }
   raw(x) {
+    let h = this.raw0(x);
+    if (this.stage.obst) {
+      const o = this.obstAt(x);
+      if (o) {
+        if (o.type === 'bog' && o.bridge) {
+          if (x >= o.a - 0.6 && x <= o.b + 0.6) {
+            const ya = this.raw0(o.a - 0.6), yb = this.raw0(o.b + 0.6), t = (x - (o.a - 0.6)) / (o.w + 1.2);
+            h = Math.max(h, ya + (yb - ya) * t + 0.12);
+          }
+        } else h += this.obstH(x, o, h);
+      }
+    }
+    return h;
+  }
+  raw0(x) {
     let h = this.base(x);
     const rp = this.rampAt(x);
     if (rp) { const t = (x - rp.p) / rp.len; h += rp.h * t * t; }
@@ -402,7 +495,8 @@ export class Car {
         Jt = clamp(Jt, -lim, lim);
         w.vx += (Jt * tx) / w.m; w.vy += (Jt * ty) / w.m; w.om += (w.r * Jt) / w.I;
         w.slip = Math.abs(vt);
-        if (this.drag) { w.om *= 1 - this.drag * h; w.vx *= 1 - this.drag * 0.5 * h; }
+        const dr = this.drag + T.dragAt(w.x); // kentän muta + suonsilmät
+        if (dr) { w.om *= 1 - dr * h; w.vx *= 1 - dr * 0.5 * h; }
       }
       if (T.hasCeil) {
         const cy = T.ceil(w.x), d2 = w.y + w.r - cy;
