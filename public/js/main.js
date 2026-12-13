@@ -379,6 +379,7 @@ $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 // ---------------- ohjaus ----------------
 const input = { gas: false, brake: false, kGas: false, kBrake: false, tGas: false, tBrake: false };
 function syncInput() { input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake; }
+const NOFUEL_TIME = 10; // sekuntia aikaa löytää kanisteri bensan loputtua
 const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['ArrowLeft', 'KeyA', 'ArrowDown', 'KeyS'];
 // Palvelinkone (läppäri) on oletuksena katsoja – valinta muistetaan, ja sen voi vaihtaa aulassa
 async function isServerMachine() {
@@ -667,10 +668,11 @@ function updateGame(dt) {
       else { g.endT += dt; if (g.endT > 1.4) finishRun('crash'); }
     } else if (g.fuel <= 0) {
       // bensa loppui: auto rullaa niin kauan kuin liikkuu – kanisterin osuminen pelastaa
-      if (g.noFuelT === 0) toast('Bensa loppui – rullaa kanisterille!', '#ffb300', 2);
+      // bensa loppui: NOFUEL_TIME sekuntia aikaa osua kanisteriin (tai peli loppuu jos auto pysähtyy)
+      if (g.noFuelT === 0) toast('Bensa loppui!', '#ffb300', 1.5);
       g.noFuelT += dt;
       g.stopT = car.speed < 0.6 && car.grounded ? (g.stopT || 0) + dt : 0;
-      if (g.stopT > 2 || g.noFuelT > 40) {
+      if (g.stopT > 3 || g.noFuelT > NOFUEL_TIME) {
         if (race) { if (g.respawnT <= 0) { g.respawnT = 1.0; toast('Bensa loppui!', '#ff7043', 1.4, true); } }
         else finishRun('fuel');
       }
@@ -790,6 +792,11 @@ function hud(g, ghosts) {
     ctx.fillStyle = blink ? '#ff1744' : g.fuel < 0.4 ? '#ffb300' : '#66bb6a';
     ctx.fillRect(fx + 22 * sc, fy + 2 * sc, (fw - 4 * sc) * g.fuel, fh - 4 * sc);
     if (low && !g.done) txt('BENSA VÄHISSÄ', fx + 20 * sc + fw / 2, fy + fh + 12 * sc, 12, '#ff8a80', 'center');
+    if (g.fuel <= 0 && !g.done && !g.car.crashed && g.respawnT <= 0) {
+      const left = Math.max(0, NOFUEL_TIME - g.noFuelT), pulse = 1 + 0.12 * Math.max(0, Math.sin(g.time * 10));
+      txt(`⛽ ${Math.ceil(left)}`, W / 2, H * 0.42, 46 * pulse, left < 4 ? '#ff1744' : '#ffb300', 'center');
+      txt('Ehdi bensakanisterille!', W / 2, H * 0.42 + 34 * sc, 15, '#fff', 'center');
+    }
     // kolikot
     coin(fx + 9 * sc, fy + fh + 30 * sc, 9 * sc);
     txt(fmt(g.coinsRun), fx + 24 * sc, fy + fh + 30 * sc, 20, '#ffd54f');
