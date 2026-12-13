@@ -384,7 +384,7 @@ function onConnect(ws, local = false) {
         if (!isAdmin(p)) { ws.send({ t: 'feed', text: 'Ylläpito vain Isännälle palvelinkoneelta' }); break; }
         const target = [...players.values()].find(q => q.id === Number(m.id) && q.name);
         const add = Math.trunc(Number(m.add) || 0);
-        if (!target || !add || Math.abs(add) > 1000000) break;
+        if (!target || !add || Math.abs(add) > 100000) break;
         target.profile.coins = Math.max(0, target.profile.coins + add);
         saveProfiles(); sendProfile(target);
         target.ws.send({ t: 'feed', text: add > 0 ? `🎁 Isäntä antoi sinulle ${add} kolikkoa!` : `Isäntä vähensi ${-add} kolikkoa` });

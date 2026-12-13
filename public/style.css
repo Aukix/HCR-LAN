@@ -169,3 +169,6 @@ label.tog.spect { margin-top: 8px; font-size: .9em; }
 
 #players .adm { float: right; display: inline-flex; gap: 4px; }
 #players .adm button { font-size: 12px; padding: 2px 7px; min-height: 0; }
+
+#set-admin { margin-top: 10px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.15); }
+#set-admin [data-q] { font-size: 12px; padding: 4px 8px; }

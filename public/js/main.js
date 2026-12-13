@@ -45,7 +45,29 @@ function openSettings() {
   for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx']) $('#opt-' + k).value = OPT[k];
   renderSetColors();
   fillSetQR();
+  renderAdmin();
 }
+// Isännän ylläpito asetuksissa: kolikoiden anto paikalla oleville pelaajille (1–100 000)
+function renderAdmin() {
+  $('#set-admin').classList.toggle('hidden', !S.admin);
+  if (!S.admin) return;
+  const sel = $('#adm-player'), prev = sel.value;
+  const list = (S.lobby?.players || []).filter(p => p.id !== S.id);
+  sel.innerHTML = list.length
+    ? list.map(p => `<option value="${p.id}">${esc(p.name)} (${fmt(p.coins || 0)} kolikkoa)</option>`).join('')
+    : '<option value="">Ei muita pelaajia paikalla</option>';
+  if (list.some(p => String(p.id) === prev)) sel.value = prev;
+  $('#adm-give').disabled = !list.length;
+}
+$('#adm-give').onclick = () => {
+  const id = Number($('#adm-player').value), n = Math.trunc(Number($('#adm-amount').value));
+  const who = S.lobby?.players.find(p => p.id === id)?.name;
+  if (!who) return;
+  if (!(n >= 1 && n <= 100000)) { $('#adm-msg').textContent = 'Summan pitää olla 1–100 000'; return; }
+  send({ t: 'admin', id, add: n });
+  $('#adm-msg').textContent = `✔ Annettu ${fmt(n)} kolikkoa pelaajalle ${who}`;
+};
+for (const b of document.querySelectorAll('#set-admin [data-q]')) b.onclick = () => { $('#adm-amount').value = b.dataset.q; };
 async function fillSetQR() {
   const list = await joinAddrs();
   if (list.length) { paintQR($('#set-qr'), list[0], 240); $('#set-qr-url').textContent = list[0].replace(/^http:\/\//, ''); }
@@ -130,6 +152,7 @@ function onMsg(m) {
       if (m.ver && S.ver0 && m.ver !== S.ver0) $('#update').classList.remove('hidden');
       if (S.screen === 'lobby') renderLobby();
       if (S.screen === 'garage') renderGarage();
+      if (!$('#settings').classList.contains('hidden')) renderAdmin();
       if (S.screen === 'results') renderResultsButtons();
       if (S.screen === 'game' && S.game && S.game.spectate && m.phase === 'lobby') show('lobby');
       break;
