@@ -115,7 +115,7 @@ function onMsg(m) {
       break;
     case 'welcome':
       S.id = m.id; S.profile = m.profile;
-      if (localStorage.getItem('mm_spect') === '1') send({ t: 'spectator', on: true });
+      initSpectator();
       $('#join-msg').textContent = '';
       show('lobby');
       break;
@@ -380,6 +380,16 @@ $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 const input = { gas: false, brake: false, kGas: false, kBrake: false, tGas: false, tBrake: false };
 function syncInput() { input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake; }
 const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['ArrowLeft', 'KeyA', 'ArrowDown', 'KeyS'];
+// Palvelinkone (läppäri) on oletuksena katsoja – valinta muistetaan, ja sen voi vaihtaa aulassa
+async function isServerMachine() {
+  if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) return true;
+  try { return ((await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []).includes(location.origin); } catch { return false; }
+}
+async function initSpectator() {
+  let pref = localStorage.getItem('mm_spect');
+  if (pref === null && await isServerMachine()) { pref = '1'; localStorage.setItem('mm_spect', '1'); }
+  if (pref === '1') send({ t: 'spectator', on: true });
+}
 $('#opt-spect').onchange = e => {
   localStorage.setItem('mm_spect', e.target.checked ? '1' : '0');
   send({ t: 'spectator', on: e.target.checked });
