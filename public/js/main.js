@@ -143,13 +143,18 @@ function onMsg(m) {
       break;
     case 'profile':
       S.profile = m.profile;
+      if ('admin' in m) S.admin = !!m.admin;
       S.free = m.free || null;
       if (S.screen === 'lobby') renderLobby();
       if (S.screen === 'garage') renderGarage();
       break;
     case 'lobby':
       S.lobby = m;
-      if (m.ver && S.ver0 && m.ver !== S.ver0) $('#update').classList.remove('hidden');
+      if (m.ver && S.ver0 && m.ver !== S.ver0) {
+        // uusi versio: aulassa/valikoissa ladataan sivu heti ja liitytään takaisin samalla nimellä; ajon aikana vain ilmoitus
+        if (S.screen === 'lobby' || S.screen === 'garage') { sessionStorage.setItem('mm_autojoin', '1'); location.reload(); return; }
+        $('#update').classList.remove('hidden');
+      }
       if (S.screen === 'lobby') renderLobby();
       if (S.screen === 'garage') renderGarage();
       if (!$('#settings').classList.contains('hidden')) renderAdmin();
@@ -224,6 +229,7 @@ function join() {
   connect();
 }
 $('#btn-join').onclick = join;
+if (sessionStorage.getItem('mm_autojoin') && $('#name').value.trim()) { sessionStorage.removeItem('mm_autojoin'); setTimeout(join, 50); }
 $('#name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 
 // ---------- koko näyttö ----------
@@ -439,7 +445,8 @@ async function isServerMachine() {
 async function initSpectator() {
   let pref = localStorage.getItem('mm_spect');
   if (pref === null && await isServerMachine()) { pref = '1'; localStorage.setItem('mm_spect', '1'); }
-  if (pref === '1' || pref === '0') send({ t: 'spectator', on: pref === '1' });
+  const master = (S.profile?.name || '').toLowerCase() === 'isäntä'; // Isäntä on aina katsoja (palvelin asettaa)
+  if (pref === '1' || (pref === '0' && !master)) send({ t: 'spectator', on: pref === '1' });
 }
 $('#opt-spect').onchange = e => {
   localStorage.setItem('mm_spect', e.target.checked ? '1' : '0');

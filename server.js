@@ -204,7 +204,7 @@ function lobbyState() {
   };
 }
 function broadcast(obj, except) { for (const p of players.values()) if (p.name && p !== except) p.ws.send(obj); }
-function sendProfile(p) { p.ws.send({ t: 'profile', profile: p.profile, free: p.freeVeh || null }); }
+function sendProfile(p) { p.ws.send({ t: 'profile', profile: p.profile, free: p.freeVeh || null, admin: isAdmin(p) }); }
 function feed(text) { broadcast({ t: 'feed', text }); }
 
 function pickColor(wanted) {
@@ -365,6 +365,10 @@ function onConnect(ws, local = false) {
         ws.send({ t: 'renamed', name });
         sendProfile(p);
         if (old !== name) feed(`${old} vaihtoi nimekseen ${name}`);
+        // nimen vaihto Isännäksi (tai pois) päivittää isännyyden
+        const curH = players.get(room.hostId);
+        if (curH && curH !== p && hostRank(p) > hostRank(curH)) { room.hostId = p.id; feed(`👑 ${name} on nyt isäntä`); }
+        if (isMaster(p)) p.spectator = true;
         broadcast(lobbyState());
         break;
       }
