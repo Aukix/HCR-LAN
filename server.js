@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost,
 } from './public/shared/data.js';
+import { makeQR, qrToText } from './public/shared/qr.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -49,6 +50,10 @@ const MIME = {
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/') url = '/index.html';
+  if (url === '/api/addr') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+    return res.end(JSON.stringify({ addresses: lanAddresses() }));
+  }
   const file = path.normalize(path.join(PUBLIC, url));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
@@ -125,12 +130,19 @@ const room = {
   seed: 1, round: 0, startedAt: 0, results: null, parts: [],
 };
 
+// Kotiverkon osoitteet, todennäköisin ensin (192.168.x > 10.x > 172.16–31.x > muut)
 function lanAddresses() {
-  const out = [];
-  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) {
-    if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${PORT}`);
+  const rank = ip => ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1
+    : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : ip.startsWith('169.254.') ? 9 : 5;
+  const ips = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list || []) {
+    if (a.family !== 'IPv4' && a.family !== 4) continue;
+    if (a.internal) continue;
+    const virt = /vethernet|virtualbox|vmware|hyper-v|wsl|docker|tailscale|zerotier|vpn/i.test(name) ? 3 : 0;
+    ips.push({ ip: a.address, r: rank(a.address) + virt });
   }
-  return out;
+  ips.sort((a, b) => a.r - b.r);
+  return ips.map(a => `http://${a.ip}:${PORT}`);
 }
 
 function lobbyState() {
@@ -389,7 +401,11 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('\n  ===  MÄKIMESTARI LAN  ===\n');
   console.log(`  Tällä koneella:   http://localhost:${PORT}`);
   const addrs = lanAddresses();
-  if (addrs.length) { console.log('  Puhelimille / kavereille (sama WLAN):'); for (const a of addrs) console.log('     ' + a); }
+  if (addrs.length) {
+    console.log('  Puhelimille / kavereille (sama WLAN):'); for (const a of addrs) console.log('     ' + a);
+    console.log('\n  Skannaa puhelimen kameralla:\n');
+    for (const l of qrToText(makeQR(addrs[0]))) console.log('    ' + l);
+  }
   console.log('\n  Sulje palvelin painamalla Ctrl+C.\n');
 });
 server.on('error', e => {

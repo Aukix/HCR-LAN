@@ -138,3 +138,13 @@ body.pedal-l .pedal { width: min(32vw, 260px); height: min(60vh, 290px); }
 .award { margin: 0; padding: 10px 12px; border-radius: 10px; font-weight: 900; font-size: 17px; text-align: center;
   color: #2a1a00; background: linear-gradient(#ffe082, #ffb300); box-shadow: 0 0 18px rgba(255,179,0,0.6); }
 #trophies b { color: #ffd54f; }
+
+/* QR-kutsu */
+.qrpanel { text-align: center; max-height: 96vh; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.qrpanel h2 { margin: 0; }
+.qrpanel .hint { margin: 0; }
+#qr-canvas { width: min(62vh, 70vw); height: min(62vh, 70vw); background: #fff; border-radius: 10px; image-rendering: pixelated; }
+.qrurl { font-size: 1.25em; font-weight: bold; letter-spacing: .02em; user-select: all; }
+#qr-alts button { font-size: .8em; padding: 4px 8px; }
+#qr-alts button.on { outline: 2px solid #ffd54f; }
+button.link { background: none; border: none; box-shadow: none; color: #9fd3ff; text-decoration: underline; padding: 6px; margin-top: 4px; }

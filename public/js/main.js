@@ -6,6 +6,7 @@ import {
 import { Terrain, Pickups, Car } from './world.js';
 import { Renderer, drawPreview } from './render.js';
 import { Sound } from './audio.js';
+import { makeQR } from '../shared/qr.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
@@ -362,6 +363,42 @@ $('#p-quit').onclick = () => { togglePause(); if (S.game && !S.game.done) finish
 $('#p-end').onclick = () => { togglePause(); send({ t: 'end' }); };
 $('#p-settings').onclick = openSettings;
 $('#btn-settings').onclick = openSettings;
+
+// ---------- QR-kutsu ----------
+function drawQR(url) {
+  const qr = makeQR(url), quiet = 4, n = qr.size + quiet * 2;
+  const cv = $('#qr-canvas'), px = Math.max(4, Math.floor(600 / n));
+  cv.width = cv.height = n * px;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = '#000';
+  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) {
+    if (qr.get(x, y)) c.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
+  }
+  $('#qr-url').textContent = url.replace(/^http:\/\//, '');
+  for (const b of document.querySelectorAll('#qr-alts button')) b.classList.toggle('on', b.dataset.url === url);
+}
+async function openQR() {
+  let list = [];
+  try { list = (await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []; } catch {}
+  const here = location.origin;
+  if (!/^(localhost|127\.|\[::1\])/.test(location.hostname)) list = [here, ...list.filter(a => a !== here)];
+  const alts = $('#qr-alts');
+  if (!list.length) {
+    $('#qr-url').textContent = 'Kotiverkon osoitetta ei löytynyt. Onko kone yhdistetty WLANiin tai verkkokaapeliin?';
+    $('#qr-canvas').width = 0; alts.innerHTML = '';
+  } else {
+    alts.innerHTML = list.length > 1
+      ? list.map(a => `<button data-url="${esc(a)}">${esc(a.replace(/^http:\/\//, ''))}</button>`).join('')
+      : '';
+    for (const b of alts.querySelectorAll('button')) b.onclick = () => drawQR(b.dataset.url);
+    drawQR(list[0]);
+  }
+  $('#qr').classList.remove('hidden');
+}
+$('#btn-qr').onclick = openQR;
+$('#btn-qr-join').onclick = openQR;
+$('#qr-close').onclick = () => $('#qr').classList.add('hidden');
 $('#p-lobby').onclick = () => { togglePause(); S.game = null; show('lobby'); };
 
 // ---------------- peli ----------------

@@ -25,6 +25,7 @@
     <label>Nimesi<input id="name" maxlength="16" autocomplete="off" autocapitalize="words" placeholder="esim. Aulis"></label>
     <div class="colors" id="join-colors"></div>
     <button id="btn-join" class="big">Liity peliin</button>
+    <button id="btn-qr-join" class="link">📱 Näytä QR-koodi kavereille</button>
     <p id="join-msg" class="msg"></p>
   </div>
 </section>
@@ -33,6 +34,7 @@
   <header class="bar">
     <h2>Mäkimestari <span>LAN</span></h2>
     <div class="coins" id="lobby-coins"></div>
+    <button id="btn-qr" class="small" title="Kutsu kavereita QR-koodilla">📱</button>
     <button id="btn-settings" class="small" title="Asetukset">⚙</button>
     <button id="btn-fs" class="small" title="Koko näyttö">⛶</button>
   </header>
@@ -110,6 +112,17 @@
     <button id="p-lobby">Palaa aulaan</button>
     <button id="p-end">Lopeta kierros kaikilta</button>
     <button id="p-settings">⚙ Asetukset</button>
+  </div>
+</div>
+
+<div id="qr" class="overlay hidden">
+  <div class="panel qrpanel">
+    <h2>📱 Liity peliin</h2>
+    <p class="hint">Skannaa puhelimen kameralla. Puhelimen pitää olla samassa WLANissa.</p>
+    <canvas id="qr-canvas"></canvas>
+    <div id="qr-url" class="qrurl"></div>
+    <div id="qr-alts" class="row"></div>
+    <button id="qr-close" class="big">Sulje</button>
   </div>
 </div>
 

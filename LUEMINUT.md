@@ -6,8 +6,9 @@ Oma mäkiajopeli kavereiden kanssa pelattavaksi kotiverkossa (LAN). Pelataan puh
 ## Käynnistys
 
 1. Tuplaklikkaa **start.bat** tällä koneella (tarvitsee Node.js:n, joka on jo asennettu).
-2. Musta ikkuna näyttää osoitteen, esim. `http://192.168.1.148:8080`.
-3. Kaverit avaavat osoitteen puhelimen selaimella **samassa WLANissa**.
+2. Musta ikkuna näyttää osoitteen (esim. `http://192.168.1.148:8080`) ja **QR-koodin**.
+3. Kaverit skannaavat QR-koodin puhelimen kameralla tai kirjoittavat osoitteen selaimeen. Puhelimen pitää olla **samassa WLANissa**.
+   QR-koodin saa näkyviin myös pelistä: aloitusruudun "📱 Näytä QR-koodi kavereille" tai aulan 📱-nappi.
 4. Ensimmäinen liittyjä on isäntä 👑: hän valitsee kentän ja pelimuodon ja aloittaa kierroksen.
 
 Palvelin sammuu, kun suljet mustan ikkunan (tai painat Ctrl+C).
