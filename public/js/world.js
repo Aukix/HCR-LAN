@@ -198,6 +198,8 @@ export class Pickups {
 
 // ---------------- ajoneuvo ----------------
 const SUB_HZ = 600;
+// Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
+export const AIR = { gas: 1.3, brake: 1.2, lim: 1.0, wheel: 0.35, r0: 0.05, r1: 0.12 };
 const PERP_W = 230; // jousituksen sivuttaistuen jäykkyys (rad/s)
 const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytkin
 
@@ -350,7 +352,7 @@ export class Car {
       if (!gas && !brake) tw += -w.om * w.I * 0.8;
       w.tq = tw;
       // ilmassa pyörien jarrutus/kiihdytys kääntää koria vain vähän (muuten jarru on liian herkkä)
-      if (w.drive) tq -= tw * p.reaction * this.gScale * (this.grounded ? 1 : 0.25);
+      if (w.drive) tq -= tw * p.reaction * this.gScale * (this.grounded ? 1 : AIR.wheel);
     }
     // rakettimoottori
     if (p.thrust && gas > 0 && !this.crashed && this.vx * c + this.vy * s < 45) {
@@ -361,8 +363,8 @@ export class Car {
     this.airTime = this.grounded ? Math.max(0, (this.airTime || 0) - h * 4) : (this.airTime || 0) + h;
     if (!this.grounded && !this.crashed) {
       const dir = air;
-      const k = clamp((this.airTime - 0.08) / 0.25, 0, 1); // pehmeä alku
-      const acc = p.airAcc * (dir > 0 ? 0.7 : 0.55), lim = p.airMax * 0.85;
+      const k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
+      const acc = p.airAcc * (dir > 0 ? AIR.gas : AIR.brake), lim = p.airMax * AIR.lim;
       if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
