@@ -117,8 +117,16 @@ server.on('upgrade', (req, socket) => {
   const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
-  onConnect(new WsConn(socket));
+  onConnect(new WsConn(socket), isLocal(req.socket.remoteAddress));
 });
+
+// Onko yhteys tältä samalta koneelta (palvelinkone = aina isäntä)
+function isLocal(addr) {
+  const a = String(addr || '').replace(/^::ffff:/, '');
+  if (a === '::1' || a.startsWith('127.')) return true;
+  for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) if (i.address === a) return true;
+  return false;
+}
 
 // ---------- peli ----------
 const players = new Map(); // id -> pelaaja
@@ -149,14 +157,14 @@ function lobbyState() {
   return {
     t: 'lobby', phase: room.phase, hostId: room.hostId, settings: room.settings, round: room.round,
     players: [...players.values()].filter(p => p.name).map(p => ({
-      id: p.id, name: p.name, color: p.color, vehicle: p.profile.selected, wins: p.profile.wins || 0, inRace: room.parts.includes(p.id) && !p.done,
+      id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, inRace: room.parts.includes(p.id) && !p.done,
     })),
     results: room.phase === 'results' ? room.results : null,
     addresses: lanAddresses(),
   };
 }
 function broadcast(obj, except) { for (const p of players.values()) if (p.name && p !== except) p.ws.send(obj); }
-function sendProfile(p) { p.ws.send({ t: 'profile', profile: p.profile }); }
+function sendProfile(p) { p.ws.send({ t: 'profile', profile: p.profile, free: p.freeVeh || null }); }
 function feed(text) { broadcast({ t: 'feed', text }); }
 
 function pickColor(wanted) {
@@ -165,9 +173,12 @@ function pickColor(wanted) {
   return COLORS.find(c => !used.has(c)) || COLORS[Math.floor(Math.random() * COLORS.length)];
 }
 
+// Täydet tehot -kierroksella saa ajaa millä tahansa ajoneuvolla (myös ostamattomalla)
+const vehOf = p => room.settings.upgrades === 'max' && p.freeVeh ? p.freeVeh : p.profile.selected;
+
 function upgradesFor(p) {
   const r = room.settings.upgrades;
-  const v = p.profile.selected;
+  const v = vehOf(p);
   if (r === 'none') return {};
   if (r === 'max') return Object.fromEntries(UPGRADES.map(u => [u.id, MAX_LVL]));
   return { ...(p.profile.upg[v] || {}) };
@@ -184,7 +195,7 @@ function startRound() {
   for (const id of room.parts) {
     const p = players.get(id);
     Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null });
-    parts.push({ id, name: p.name, color: p.color, vehicle: p.profile.selected, upg: upgradesFor(p) });
+    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p) });
   }
   broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round });
   broadcast(lobbyState());
@@ -196,7 +207,7 @@ function checkRoundEnd(force = false) {
   if (!force && active.some(p => !p.done)) return;
   const race = room.settings.mode === 'race';
   const list = active.map(p => ({
-    id: p.id, name: p.name, color: p.color, vehicle: p.profile.selected,
+    id: p.id, name: p.name, color: p.color, vehicle: vehOf(p),
     dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0,
   }));
   list.sort((a, b) => {
@@ -240,8 +251,8 @@ function checkRoundEnd(force = false) {
   broadcast(lobbyState());
 }
 
-function onConnect(ws) {
-  const p = { id: nextId++, ws, name: null, color: null, profile: null, done: true, dist: 0, state: null };
+function onConnect(ws, local = false) {
+  const p = { id: nextId++, ws, local, name: null, color: null, profile: null, done: true, dist: 0, state: null, freeVeh: null };
   players.set(p.id, p);
 
   ws.onclose = () => {
@@ -249,8 +260,10 @@ function onConnect(ws) {
     if (!p.name) return;
     console.log(`- ${p.name} poistui`);
     if (room.hostId === p.id) {
-      const next = [...players.values()].find(q => q.name);
+      const named = [...players.values()].filter(q => q.name);
+      const next = named.find(q => q.local) || named[0];
       room.hostId = next ? next.id : null;
+      if (next) feed(`👑 ${next.name} on nyt isäntä`);
     }
     room.parts = room.parts.filter(id => id !== p.id);
     if (room.phase === 'running' && room.parts.length === 0) { room.phase = 'lobby'; }
@@ -274,14 +287,18 @@ function onConnect(ws) {
       p.profile = getProfile(name);
       p.color = pickColor(m.color || p.profile.color);
       p.profile.color = p.color;
-      if (!room.hostId || !players.has(room.hostId)) room.hostId = p.id;
+      const curHost = players.get(room.hostId);
+      if (!curHost || (p.local && !curHost.local)) {
+        room.hostId = p.id;
+        if (curHost) feed(`👑 ${name} (palvelinkone) on nyt isäntä`);
+      }
       saveProfiles();
       console.log(`+ ${name} liittyi`);
       ws.send({ t: 'welcome', id: p.id, profile: p.profile });
       if (room.phase === 'running') {
         ws.send({
           t: 'spectate', seed: room.seed, settings: room.settings,
-          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.profile.selected })),
+          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: vehOf(q) })),
         });
       }
       feed(`${name} liittyi peliin`);
@@ -317,14 +334,16 @@ function onConnect(ws) {
         break;
       case 'vehicle':
         if (VEHICLES[m.v] && p.profile.owned.includes(m.v)) {
-          p.profile.selected = m.v; saveProfiles(); sendProfile(p); broadcast(lobbyState());
+          p.profile.selected = m.v; p.freeVeh = null; saveProfiles(); sendProfile(p); broadcast(lobbyState());
+        } else if (VEHICLES[m.v] && room.settings.upgrades === 'max') {
+          p.freeVeh = m.v; sendProfile(p); broadcast(lobbyState());
         }
         break;
       case 'buy': {
         const pr = p.profile;
         if (m.kind === 'vehicle' && VEHICLES[m.v] && !pr.owned.includes(m.v)) {
           const cost = VEHICLES[m.v].price;
-          if (pr.coins >= cost) { pr.coins -= cost; pr.owned.push(m.v); pr.selected = m.v; }
+          if (pr.coins >= cost) { pr.coins -= cost; pr.owned.push(m.v); pr.selected = m.v; p.freeVeh = null; }
         } else if (m.kind === 'upg' && VEHICLES[m.v] && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
           const lv = (pr.upg[m.v] ||= {});
           const cur = lv[m.stat] || 0;

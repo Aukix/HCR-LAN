@@ -90,6 +90,8 @@ function connect() {
 }
 function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 const isHost = () => S.lobby && S.lobby.hostId === S.id;
+const maxMode = () => S.lobby?.settings?.upgrades === 'max';
+const curVeh = () => (maxMode() && S.free) || S.profile.selected;
 
 function onMsg(m) {
   switch (m.t) {
@@ -112,12 +114,14 @@ function onMsg(m) {
       break;
     case 'profile':
       S.profile = m.profile;
+      S.free = m.free || null;
       if (S.screen === 'lobby') renderLobby();
       if (S.screen === 'garage') renderGarage();
       break;
     case 'lobby':
       S.lobby = m;
       if (S.screen === 'lobby') renderLobby();
+      if (S.screen === 'garage') renderGarage();
       if (S.screen === 'results') renderResultsButtons();
       if (S.screen === 'game' && S.game && S.game.spectate && m.phase === 'lobby') show('lobby');
       break;
@@ -232,8 +236,8 @@ function renderLobby() {
   $('#stage-desc').textContent = STAGES[st.stage].desc + (STAGES[st.stage].coinMul ? ` Kolikot x${STAGES[st.stage].coinMul}.` : '');
   const best = P.best?.[st.stage];
   $('#best').textContent = best ? `Oma ennätys (${STAGES[st.stage].name}): ${fmt(best)} m` : '';
-  const v = P.selected;
-  $('#my-car-name').innerHTML = `<b>${esc(VEHICLES[v].name)}</b> <small>${upgSummary(v)}</small>`;
+  const v = curVeh();
+  $('#my-car-name').innerHTML = `<b>${esc(VEHICLES[v].name)}</b> <small>${maxMode() ? '⚡ täydet tehot' : upgSummary(v)}</small>`;
   const me = L.players.find(p => p.id === S.id);
   requestAnimationFrame(() => drawPreview($('#my-car'), v, me?.color || '#e53935'));
   colorButtons($('#lobby-colors'), c => { S.wantColor = c; localStorage.setItem('mm_color', c); send({ t: 'color', color: c }); });
@@ -250,43 +254,51 @@ const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, m
 for (const s of ['#set-stage', '#set-mode', '#set-len', '#set-upg']) $(s).onchange = sendSettings;
 $('#btn-start').onclick = () => { snd.init(); send({ t: 'start' }); };
 $('#btn-watch').onclick = () => { if (S.lastStart) startGame(S.lastStart, true); };
-$('#btn-garage').onclick = () => { S.garageSel = S.profile.selected; show('garage'); };
+$('#btn-garage').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 
 // ---------------- autotalli ----------------
 function renderGarage() {
   const P = S.profile;
   if (!P) return;
   const col = S.lobby?.players.find(p => p.id === S.id)?.color || '#e53935';
-  const sel = S.garageSel || P.selected;
+  const free = maxMode(), using = curVeh();
+  const sel = S.garageSel || using;
   $('#garage-coins').innerHTML = `<i class="coin"></i>${fmt(P.coins)}`;
   const grid = $('#vehicles');
   grid.innerHTML = '';
   for (const vid of VEHICLE_ORDER) {
     const v = VEHICLES[vid], owned = P.owned.includes(vid);
     const card = document.createElement('button');
-    card.className = 'vcard' + (vid === sel ? ' sel' : '') + (owned ? '' : ' locked') + (vid === P.selected ? ' using' : '');
-    card.innerHTML = `<canvas></canvas><b>${esc(v.name)}</b><small>${owned ? (vid === P.selected ? '✔ Käytössä' : 'Omistat') : `<i class="coin"></i>${fmt(v.price)}`}</small>`;
+    const avail = owned || free;
+    card.className = 'vcard' + (vid === sel ? ' sel' : '') + (avail ? '' : ' locked') + (vid === using ? ' using' : '');
+    card.innerHTML = `<canvas></canvas><b>${esc(v.name)}</b><small>${vid === using ? '✔ Käytössä' : owned ? 'Omistat' : free ? '⚡ Vapaa' : `<i class="coin"></i>${fmt(v.price)}`}</small>`;
     card.onclick = () => { S.garageSel = vid; renderGarage(); };
     grid.appendChild(card);
-    requestAnimationFrame(() => drawPreview(card.querySelector('canvas'), vid, owned ? col : '#9e9e9e'));
+    requestAnimationFrame(() => drawPreview(card.querySelector('canvas'), vid, avail ? col : '#9e9e9e'));
   }
   const v = VEHICLES[sel], owned = P.owned.includes(sel);
   $('#g-name').textContent = v.name;
   $('#g-desc').textContent = v.desc;
   requestAnimationFrame(() => drawPreview($('#g-car'), sel, col));
   const act = $('#g-action');
-  if (!owned) {
+  if (sel === using) {
+    act.innerHTML = '<p class="hint">✔ Tämä ajoneuvo on valittuna</p>' + (free ? '<p class="hint">⚡ Täydet tehot -kierros: kaikki ajoneuvot vapaasti käytössä täysillä päivityksillä.</p>' : '');
+  } else if (free) {
+    act.innerHTML = `<button class="big">${owned ? 'Valitse tämä' : '⚡ Aja tällä (täydet tehot)'}</button>`
+      + (owned ? '' : `<p class="hint">Ei omistuksessa – käytössä vain täydet tehot -kierroksilla. Hinta <i class="coin"></i>${fmt(v.price)}</p>`);
+    act.querySelector('button').onclick = () => send({ t: 'vehicle', v: sel });
+  } else if (!owned) {
     act.innerHTML = `<button class="big" ${P.coins < v.price ? 'disabled' : ''}>Osta <i class="coin"></i>${fmt(v.price)}</button>`;
     act.querySelector('button').onclick = () => send({ t: 'buy', kind: 'vehicle', v: sel });
   } else if (P.selected !== sel) {
     act.innerHTML = '<button class="big">Valitse tämä</button>';
     act.querySelector('button').onclick = () => send({ t: 'vehicle', v: sel });
-  } else act.innerHTML = '<p class="hint">✔ Tämä ajoneuvo on valittuna</p>';
-  const lv = P.upg?.[sel] || {};
+  }
+  const lv = free ? Object.fromEntries(UPGRADES.map(u => [u.id, MAX_LVL])) : P.upg?.[sel] || {};
   $('#upgrades').innerHTML = UPGRADES.map(u => {
     const l = lv[u.id] || 0, cost = upgradeCost(sel, l);
     const pips = Array.from({ length: MAX_LVL }, (_, i) => `<i class="${i < l ? 'on' : ''}"></i>`).join('');
-    const btn = !owned ? '' : l >= MAX_LVL ? '<span class="max">MAX</span>'
+    const btn = !owned || free ? (free ? '<span class="max">⚡</span>' : '') : l >= MAX_LVL ? '<span class="max">MAX</span>'
       : `<button data-u="${u.id}" ${P.coins < cost ? 'disabled' : ''}><i class="coin"></i>${fmt(cost)}</button>`;
     return `<div class="urow"><div><b>${u.name}</b><small>${u.desc}</small><div class="pips">${pips}</div></div>${btn}</div>`;
   }).join('');
@@ -318,7 +330,7 @@ function renderResultsButtons() {
 }
 $('#btn-again').onclick = () => send({ t: 'start' });
 $('#btn-tolobby').onclick = () => send({ t: 'tolobby' });
-$('#btn-garage2').onclick = () => { S.garageSel = S.profile.selected; show('garage'); };
+$('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 
 // ---------------- ohjaus ----------------
 const input = { gas: false, brake: false, kGas: false, kBrake: false, tGas: false, tBrake: false };
@@ -507,7 +519,9 @@ function updateGame(dt) {
     }
     for (const f of g.P.fuel) {
       if (f.taken || Math.abs(f.x - car.x) > 3) continue;
-      if (Math.hypot(f.x - car.x, f.y - car.y) < 1.8) { f.taken = true; g.fuel = 1; snd.fuel(); toast('Tankki täynnä!', '#ff8a80', 1.3); }
+      let hit = Math.hypot(f.x - car.x, f.y - car.y) < 1.8;
+      for (const w of car.wh) if (Math.hypot(f.x - w.x, f.y - w.y) < w.r + 0.7) hit = true;
+      if (hit) { f.taken = true; g.fuel = 1; snd.fuel(); toast('Tankki täynnä!', '#ff8a80', 1.3); }
     }
     // ilmalennot, voltit ja kerroin
     if (!car.groundedAny && !car.crashed) {
@@ -547,12 +561,16 @@ function updateGame(dt) {
       if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? 'Laavaan!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
       else { g.endT += dt; if (g.endT > 1.4) finishRun('crash'); }
     } else if (g.fuel <= 0) {
+      // bensa loppui: auto rullaa niin kauan kuin liikkuu – kanisterin osuminen pelastaa
+      if (g.noFuelT === 0) toast('Bensa loppui – rullaa kanisterille!', '#ffb300', 2);
       g.noFuelT += dt;
-      if ((car.speed < 0.6 && g.noFuelT > 1.5) || g.noFuelT > 8) {
+      g.stopT = car.speed < 0.6 && car.grounded ? (g.stopT || 0) + dt : 0;
+      if (g.stopT > 2 || g.noFuelT > 40) {
         if (race) { if (g.respawnT <= 0) { g.respawnT = 1.0; toast('Bensa loppui!', '#ff7043', 1.4, true); } }
         else finishRun('fuel');
       }
     }
+    else { g.noFuelT = 0; g.stopT = 0; }
     if (race && car.x >= g.settings.raceLen) finishRun('finish');
     g.coinSendT -= dt;
     if (g.coinSendT <= 0) { g.coinSendT = 1; flushCoins(); }

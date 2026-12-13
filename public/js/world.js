@@ -180,7 +180,7 @@ export class Pickups {
       const x = this.nextFuel;
       this.fuel.push({ x, y: this.t.height(x) + 0.6, taken: false });
       this.fi++;
-      this.nextFuel += Math.min(1500, 200 + 100 * this.fi) + this.rf() * 50;
+      this.nextFuel += Math.min(700, 220 + 30 * this.fi) + this.rf() * 40; // väli kasvaa hitaasti 220 m → 700 m
     }
     while (this.nextCoin < upTo) {
       const x0 = this.nextCoin;
@@ -349,7 +349,8 @@ export class Car {
       }
       if (!gas && !brake) tw += -w.om * w.I * 0.8;
       w.tq = tw;
-      if (w.drive) tq -= tw * p.reaction * this.gScale;
+      // ilmassa pyörien jarrutus/kiihdytys kääntää koria vain vähän (muuten jarru on liian herkkä)
+      if (w.drive) tq -= tw * p.reaction * this.gScale * (this.grounded ? 1 : 0.25);
     }
     // rakettimoottori
     if (p.thrust && gas > 0 && !this.crashed && this.vx * c + this.vy * s < 45) {
@@ -359,8 +360,9 @@ export class Car {
     this.airTime = this.grounded ? 0 : (this.airTime || 0) + h;
     if (!this.grounded && !this.crashed) {
       const dir = gas > 0 ? 1 : brake > 0 ? -1 : 0;
-      const k = clamp((this.airTime - 0.12) / 0.2, 0, 1);
-      if (dir && k > 0 && dir * this.w < p.airMax) tq += dir * p.airAcc * this.I * k;
+      const k = clamp((this.airTime - 0.15) / 0.35, 0, 1); // pehmeä alku
+      const acc = p.airAcc * (dir > 0 ? 0.7 : 0.55), lim = p.airMax * 0.85;
+      if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
     this.w *= 1 - 0.12 * h;
