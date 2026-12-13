@@ -50,6 +50,10 @@ const MIME = {
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/') url = '/index.html';
+  if (url === '/api/version') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+    return res.end(JSON.stringify({ ver: version() }));
+  }
   if (url === '/api/addr') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
     return res.end(JSON.stringify({ addresses: lanAddresses() }));
@@ -153,14 +157,29 @@ function lanAddresses() {
   return ips.map(a => `http://${a.ip}:${PORT}`);
 }
 
+// Pelitiedostojen versio = uusimman tiedoston muokkausaika (puhelimet huomaavat päivityksen)
+let verCache = { t: 0, v: '' };
+function version() {
+  if (Date.now() - verCache.t < 3000) return verCache.v;
+  let max = 0;
+  const walk = d => { for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+    const p = path.join(d, f.name);
+    if (f.isDirectory()) walk(p); else max = Math.max(max, fs.statSync(p).mtimeMs);
+  } };
+  try { walk(PUBLIC); } catch {}
+  verCache = { t: Date.now(), v: String(Math.round(max)) };
+  return verCache.v;
+}
+
 function lobbyState() {
   return {
     t: 'lobby', phase: room.phase, hostId: room.hostId, settings: room.settings, round: room.round,
     players: [...players.values()].filter(p => p.name).map(p => ({
-      id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, inRace: room.parts.includes(p.id) && !p.done,
+      id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, spectator: !!p.spectator, inRace: room.parts.includes(p.id) && !p.done,
     })),
     results: room.phase === 'results' ? room.results : null,
     addresses: lanAddresses(),
+    ver: version(),
   };
 }
 function broadcast(obj, except) { for (const p of players.values()) if (p.name && p !== except) p.ws.send(obj); }
@@ -190,7 +209,7 @@ function startRound() {
   room.phase = 'running';
   room.startedAt = Date.now() + 3000;
   room.results = null;
-  room.parts = [...players.values()].filter(p => p.name).map(p => p.id);
+  room.parts = [...players.values()].filter(p => p.name && !p.spectator).map(p => p.id);
   const parts = [];
   for (const id of room.parts) {
     const p = players.get(id);
@@ -364,7 +383,13 @@ function onConnect(ws, local = false) {
         broadcast(lobbyState());
         break;
       case 'start':
-        if (isHost && room.phase !== 'running') startRound();
+        if (!isHost || room.phase === 'running') break;
+        if (![...players.values()].some(q => q.name && !q.spectator)) { ws.send({ t: 'feed', text: 'Kukaan ei aja – vähintään yhden pitää olla ajajana' }); break; }
+        startRound();
+        break;
+      case 'spectator':
+        p.spectator = !!m.on;
+        broadcast(lobbyState());
         break;
       case 'tolobby':
         if (isHost && room.phase === 'results') { room.phase = 'lobby'; broadcast(lobbyState()); }

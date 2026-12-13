@@ -115,6 +115,7 @@ function onMsg(m) {
       break;
     case 'welcome':
       S.id = m.id; S.profile = m.profile;
+      if (localStorage.getItem('mm_spect') === '1') send({ t: 'spectator', on: true });
       $('#join-msg').textContent = '';
       show('lobby');
       break;
@@ -126,6 +127,7 @@ function onMsg(m) {
       break;
     case 'lobby':
       S.lobby = m;
+      if (m.ver && S.ver0 && m.ver !== S.ver0) $('#update').classList.remove('hidden');
       if (S.screen === 'lobby') renderLobby();
       if (S.screen === 'garage') renderGarage();
       if (S.screen === 'results') renderResultsButtons();
@@ -201,16 +203,50 @@ function join() {
 $('#btn-join').onclick = join;
 $('#name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 
-function goFullscreen() {
-  if (!isTouch) return;
-  const el = document.documentElement;
-  const p = el.requestFullscreen?.({ navigationUI: 'hide' }) || el.webkitRequestFullscreen?.();
-  Promise.resolve(p).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+// ---------- koko näyttö ----------
+// Android: koko näyttö pyydetään liittyessä. Jos selain poistuu siitä (esim. puhelinta käännettäessä),
+// seuraava napautus palauttaa sen automaattisesti. iPhone: ei Fullscreen-rajapintaa → Koti-valikko-ohje.
+const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = navigator.standalone === true || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+let wantFs = false;
+function lockLandscape() {
+  try { const r = screen.orientation?.lock?.('landscape'); r?.catch?.(() => {}); } catch {}
 }
-$('#btn-fs').onclick = () => {
-  if (document.fullscreenElement) document.exitFullscreen?.();
-  else document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
-};
+function enterFs() {
+  wantFs = true;
+  if (fsEl()) { lockLandscape(); return; }
+  const el = document.documentElement;
+  try {
+    const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.();
+    Promise.resolve(p).then(lockLandscape).catch(() => {});
+  } catch {}
+}
+function goFullscreen() {
+  if (!isTouch || isStandalone || !canFs) return;
+  enterFs();
+}
+function exitFs() {
+  wantFs = false;
+  (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+}
+function toggleFs() {
+  if (isStandalone) return;
+  if (!canFs) { if (isIOS) $('#ioshelp').classList.remove('hidden'); return; }
+  if (fsEl()) exitFs(); else enterFs();
+}
+$('#btn-fs').onclick = toggleFs;
+$('#p-fs').onclick = toggleFs;
+if (isStandalone) { $('#btn-fs').style.display = 'none'; $('#p-fs').style.display = 'none'; }
+if (isIOS && !isStandalone && !canFs) $('#btn-ios-join').classList.remove('hidden');
+$('#btn-ios-join').onclick = () => $('#ioshelp').classList.remove('hidden');
+$('#ios-close').onclick = () => $('#ioshelp').classList.add('hidden');
+// palauta koko näyttö seuraavalla napautuksella, jos se katosi
+const refs = () => { if (isTouch && wantFs && canFs && !fsEl()) enterFs(); };
+document.addEventListener('touchend', refs, { capture: true, passive: true });
+document.addEventListener('click', refs, { capture: true });
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (fsEl()) lockLandscape(); });
 
 // ---------------- aula ----------------
 function fillSelect(sel, entries, value) {
@@ -225,7 +261,7 @@ function renderLobby() {
   $('#players').innerHTML = L.players.map(p => `
     <li><span class="dot" style="background:${p.color}"></span>
     <b>${esc(p.name)}</b>${p.id === L.hostId ? ' <span title="Isäntä">👑</span>' : ''}${p.id === S.id ? ' <small>(sinä)</small>' : ''}
-    <small class="veh">${esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.inRace ? ' · ajaa' : ''}</small></li>`).join('');
+    <small class="veh">${p.spectator ? '👀 katsoja' : esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.inRace ? ' · ajaa' : ''}</small></li>`).join('');
   const wins = P.wins || 0, next = TROPHY_REWARDS.find(r => r.wins > wins);
   $('#trophies').innerHTML = `Sinun pokaalisi: <b>🏆 ${wins}</b>` + (next
     ? `<br>Seuraava palkinto ${next.wins} pokaalista: <i class="coin"></i>${fmt(next.coins)} (vielä ${next.wins - wins} voittoa)`
@@ -247,6 +283,8 @@ function renderLobby() {
   const me = L.players.find(p => p.id === S.id);
   requestAnimationFrame(() => drawPreview($('#my-car'), v, me?.color || '#e53935'));
   colorButtons($('#lobby-colors'), c => { S.wantColor = c; localStorage.setItem('mm_color', c); send({ t: 'color', color: c }); });
+  $('#opt-spect').checked = !!me?.spectator;
+  $('#btn-start').textContent = me?.spectator ? '▶ Aloita kierros (katsot)' : '▶ Aloita kierros';
   const running = L.phase === 'running';
   $('#btn-start').style.display = host && !running ? '' : 'none';
   $('#btn-watch').style.display = running && S.lastStart ? '' : 'none';
@@ -342,8 +380,25 @@ $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 const input = { gas: false, brake: false, kGas: false, kBrake: false, tGas: false, tBrake: false };
 function syncInput() { input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake; }
 const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['ArrowLeft', 'KeyA', 'ArrowDown', 'KeyS'];
+$('#opt-spect').onchange = e => {
+  localStorage.setItem('mm_spect', e.target.checked ? '1' : '0');
+  send({ t: 'spectator', on: e.target.checked });
+};
+// katsoja: napautus / nuolinäppäin vaihtaa seurattavaa pelaajaa
+function cycleWatch(dir = 1) {
+  const g = S.game;
+  if (!g || g.car) return;
+  const list = ghostStates().sort((a, b) => b.state.d - a.state.d);
+  if (!list.length) return;
+  let i = list.findIndex(gh => gh.id === g.watchId);
+  if (i < 0) i = Math.max(0, list.findIndex(gh => gh.name === g.watchName)); // nyt ruudulla oleva
+  g.watchId = list[((i + dir) % list.length + list.length) % list.length].id;
+  g.lastLead = null;
+}
+$('#game').addEventListener('pointerup', () => { if (S.screen === 'game') cycleWatch(1); });
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
+  if (S.game && !S.game.car && S.screen === 'game' && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) { cycleWatch(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
   if (GAS_KEYS.includes(e.code)) { input.kGas = true; e.preventDefault(); }
   if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
@@ -356,17 +411,40 @@ addEventListener('keyup', e => {
   syncInput();
 });
 addEventListener('blur', () => { input.kGas = input.kBrake = input.tGas = input.tBrake = false; syncInput(); });
-function pedal(el, key) {
-  const on = e => { e.preventDefault(); el.setPointerCapture?.(e.pointerId); input[key] = true; el.classList.add('down'); syncInput(); snd.init(); };
-  const off = e => { e.preventDefault(); input[key] = false; el.classList.remove('down'); syncInput(); };
-  el.addEventListener('pointerdown', on);
-  el.addEventListener('pointerup', off);
-  el.addEventListener('pointercancel', off);
-  el.addEventListener('lostpointercapture', off);
+// Polkimet. Kosketuksessa tila lasketaan joka tapahtumalla uudelleen siitä, missä sormet OIKEASTI ovat
+// (e.touches) – näin poljin ei voi jäädä pohjaan, vaikka selain hukkaisi sormen nostamisen.
+const PEDALS = [[$('#pedal-gas'), 'tGas'], [$('#pedal-brake'), 'tBrake']];
+function setPedal(key, on) {
+  if (input[key] === on) return;
+  input[key] = on;
+  PEDALS.find(p => p[1] === key)[0].classList.toggle('down', on);
+  if (on) snd.init();
+  syncInput();
+}
+function hitPedal(x, y) {
+  for (const [el, key] of PEDALS) {
+    const r = el.getBoundingClientRect(), m = 14;
+    if (r.width && x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m) return key;
+  }
+  return null;
+}
+function touchPedals(e) {
+  const held = new Set();
+  for (const t of e.touches) { const k = hitPedal(t.clientX, t.clientY); if (k) held.add(k); }
+  for (const [, key] of PEDALS) setPedal(key, held.has(key));
+  if ((e.type === 'touchstart' || e.type === 'touchmove') && held.size && e.cancelable) {
+    for (const t of e.changedTouches) if (hitPedal(t.clientX, t.clientY)) { e.preventDefault(); break; }
+  }
+}
+for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) document.addEventListener(ev, touchPedals, { passive: false });
+// hiiri (tietokone)
+for (const [el, key] of PEDALS) {
+  el.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') return; e.preventDefault(); el.setPointerCapture?.(e.pointerId); setPedal(key, true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, e => { if (e.pointerType !== 'touch') setPedal(key, false); });
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-pedal($('#pedal-gas'), 'tGas');
-pedal($('#pedal-brake'), 'tBrake');
+const releaseAll = () => { input.kGas = input.kBrake = false; for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
 function togglePause() {
   const p = $('#pause');
@@ -430,6 +508,7 @@ $('#p-lobby').onclick = () => { togglePause(); S.game = null; show('lobby'); };
 
 // ---------------- peli ----------------
 function startGame(m, spectate) {
+  releaseAll();
   const st = m.settings;
   const T = new Terrain(st.stage, m.seed);
   const P = new Pickups(T, m.seed);
@@ -716,8 +795,7 @@ function hud(g, ghosts) {
       ctx.fillStyle = '#ffab40'; ctx.fillRect(W / 2 - 60 * sc, y + 16 * sc, 120 * sc * Math.max(0, g.comboT / COMBO_TIME), 5 * sc);
     }
   } else {
-    const lead = ghosts.slice().sort((a, b) => b.state.d - a.state.d)[0];
-    txt(`Katsomassa${lead ? ' – seurataan: ' + lead.name : ''}`, W / 2, pad + 16 * sc, 20, '#fff', 'center');
+    txt('👀 Katsomassa', W / 2, pad + 16 * sc, 20, '#fff', 'center');
   }
   // sijoitukset
   const rows = ghosts.map(gh => ({ name: gh.name, col: gh.col, d: gh.state.d, done: gh.state.done }));
@@ -769,6 +847,10 @@ function hud(g, ghosts) {
   }
   ctx.globalAlpha = 1;
   if (g.done && S.screen === 'game') txt('Odotetaan muita pelaajia…', W / 2, H * 0.62, 18, '#fff', 'center');
+  if (!g.car && g.watchName && S.screen === 'game') {
+    txt(`👀 Katsot: ${g.watchName}`, W / 2, H - pad - 34 * sc, 16, '#fff', 'center');
+    txt(isTouch ? 'Napauta ruutua vaihtaaksesi pelaajaa' : 'Klikkaa tai ← → vaihtaaksesi pelaajaa', W / 2, H - pad - 14 * sc, 12, '#ccc', 'center');
+  }
   if (OPT.hints && !isTouch && g.car && g.time < 8) txt('→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, H - pad - 40 * sc, 13, '#fff', 'center');
 }
 
@@ -784,7 +866,8 @@ function frame(now) {
     let target = null;
     if (g.car) target = { x: g.car.x, y: g.car.y, vx: g.car.vx, vy: g.car.vy };
     else {
-      const lead = ghosts.slice().sort((a, b) => b.state.d - a.state.d)[0];
+      const lead = ghosts.find(gh => gh.id === g.watchId) || ghosts.slice().sort((a, b) => b.state.d - a.state.d)[0];
+      g.watchName = lead?.name;
       if (lead) {
         const prev = g.lastLead || lead.state;
         target = { x: lead.state.x, y: lead.state.y, vx: (lead.state.x - prev.x) / Math.max(dt, 1e-3), vy: 0 };
@@ -817,3 +900,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) snd.engine(false, 0, 0); });
+
+// ---------- versiotarkistus: vanha sivu puhelimessa → ilmoitus päivityksestä ----------
+fetch('/api/version', { cache: 'no-store' }).then(r => r.json()).then(v => { S.ver0 = v.ver; }).catch(() => {});
+$('#update').onclick = () => location.reload();

@@ -10,12 +10,13 @@
 <meta name="apple-mobile-web-app-title" content="Mäkimestari">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Mäkimestari LAN</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="update" class="hidden">🔄 Peliin on tullut päivitys – napauta tästä päivittääksesi</div>
 <div id="rotate"><div>📱 ↻</div>Käännä puhelin vaakatasoon</div>
 
 <section id="s-join" class="screen active">
@@ -26,6 +27,7 @@
     <div class="colors" id="join-colors"></div>
     <button id="btn-join" class="big">Liity peliin</button>
     <button id="btn-qr-join" class="link">📱 Näytä QR-koodi kavereille</button>
+    <button id="btn-ios-join" class="link hidden">📲 iPhone: näin saat koko näytön</button>
     <p id="join-msg" class="msg"></p>
   </div>
 </section>
@@ -55,6 +57,7 @@
       <div id="my-car-name"></div>
       <button id="btn-garage">🔧 Autotalli</button>
       <div class="colors small" id="lobby-colors"></div>
+      <label class="tog spect"><input type="checkbox" id="opt-spect"> 👀 Vain katsojana (en aja itse)</label>
     </div>
   </div>
   <footer class="bar">
@@ -112,6 +115,7 @@
     <button id="p-lobby">Palaa aulaan</button>
     <button id="p-end">Lopeta kierros kaikilta</button>
     <button id="p-settings">⚙ Asetukset</button>
+    <button id="p-fs">⛶ Koko näyttö</button>
   </div>
 </div>
 
@@ -123,6 +127,21 @@
     <div id="qr-url" class="qrurl"></div>
     <div id="qr-alts" class="row"></div>
     <button id="qr-close" class="big">Sulje</button>
+  </div>
+</div>
+
+<div id="ioshelp" class="overlay hidden">
+  <div class="panel narrow">
+    <h2>📲 Koko näyttö iPhonella</h2>
+    <p class="hint">iPhonen Safari ei salli peleille koko näytön tilaa suoraan. Lisää peli Koti-valikkoon, niin se aukeaa ilman osoitepalkkia kuin oikea sovellus:</p>
+    <ol class="steps">
+      <li>Napauta Safarin alareunasta <b>Jaa</b>-nappia <span class="ico">⬆︎</span></li>
+      <li>Valitse <b>Lisää Koti-valikkoon</b> (vieritä tarvittaessa alas)</li>
+      <li>Paina <b>Lisää</b></li>
+      <li>Avaa peli jatkossa aloitusnäytön <b>Mäkimestari</b>-kuvakkeesta</li>
+    </ol>
+    <p class="hint">Kirjoita nimesi kuvakkeesta avatessa uudelleen – rahat ja autot säilyvät, koska ne ovat palvelimella.</p>
+    <button id="ios-close" class="big">Selvä</button>
   </div>
 </div>
 

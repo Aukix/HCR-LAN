@@ -154,3 +154,12 @@ button.link { background: none; border: none; box-shadow: none; color: #9fd3ff; 
 .setqr canvas { width: 120px; height: 120px; background: #fff; border-radius: 8px; image-rendering: pixelated; cursor: zoom-in; flex: none; }
 .setqr .hint { margin: 0 0 4px; }
 .setqr button { margin-top: 6px; display: block; }
+
+#ioshelp { z-index: 30; }
+#ioshelp .steps { text-align: left; line-height: 1.6; margin: 6px 0 10px; padding-left: 22px; }
+#ioshelp .ico { display: inline-block; border: 1px solid #9fd3ff; border-radius: 4px; padding: 0 4px; }
+
+label.tog.spect { margin-top: 8px; font-size: .9em; }
+
+#update { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60;
+  background: #ffb300; color: #1a1a1a; font-weight: 800; padding: 8px 16px; border-radius: 20px; box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer; text-align: center; }
