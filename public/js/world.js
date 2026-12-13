@@ -25,6 +25,12 @@ function noise(x, s) {
 const smooth01 = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+// Vaikeutuminen pitkällä matkalla: 0 ennen 2500 m, ~1 kun 6000 m, jatkaa hitaasti kasvuaan (max 1.6)
+export const LATE = { start: 2500, len: 3500, big: 0.3, mid: 0.8, small: 1.6 };
+export function lateHard(x) {
+  return smooth01((x - LATE.start) / LATE.len) + Math.min(0.6, Math.max(0, x - LATE.start - LATE.len) / 8000);
+}
+
 export class Terrain {
   constructor(stageId, seed) {
     this.stageId = stageId;
@@ -39,8 +45,11 @@ export class Terrain {
     const st = this.stage;
     let h = 0;
     const xp = Math.max(0, x);
+    const L = lateHard(xp) * (st.late ?? 1), last = st.octaves.length - 1;
     st.octaves.forEach((o, k) => {
-      const amp = Math.min(o.max, o.a * (1 + xp * o.g));
+      // pitkällä matkalla: isot mäet hieman isommiksi, keskikokoiset jyrkemmiksi, pinta kuoppaisemmaksi
+      const boost = 1 + L * (k === 0 ? LATE.big : k === last ? LATE.small : LATE.mid);
+      const amp = Math.min(o.max, o.a * (1 + xp * o.g)) * boost;
       let n = noise(x / o.wl + k * 31.7, (this.seed + k * 7919) | 0);
       if (o.ridge) n = (1 - Math.abs(n)) * 1.6 - 0.8;
       h += amp * n;

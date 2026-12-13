@@ -38,6 +38,7 @@ export const STAGES = {
     name: 'Vuoristo', desc: 'Jyrkkiä nousuja kohti huippua.',
     coinMul: 1.5,
     gravity: 9.81, grip: 1.05, trend: 0.05,
+    late: 0.55, // jo valmiiksi jyrkkä: vaikeutuu loivemmin
     octaves: [
       { wl: 55, a: 6, g: 0.006, max: 26 },
       { wl: 18, a: 2, g: 0.003, max: 6 },
