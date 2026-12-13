@@ -146,6 +146,13 @@ function isLocal(addr) {
   return false;
 }
 
+// Pelaaja nimeltä "Isäntä" on aina pelin isäntä ja oletuksena katsoja.
+// Ylläpito-oikeudet (kolikoiden anto) vain kun Isäntä pelaa palvelinkoneelta – kaverit eivät voi ottaa nimeä ja jakaa rahaa.
+const MASTER = 'isäntä';
+const isMaster = p => !!p.name && p.name.toLowerCase() === MASTER;
+const hostRank = p => (isMaster(p) ? 2 : 0) + (p.local ? 1 : 0);
+const isAdmin = p => isMaster(p) && p.local;
+
 // ---------- peli ----------
 const players = new Map(); // id -> pelaaja
 let nextId = 1;
@@ -189,7 +196,7 @@ function lobbyState() {
   return {
     t: 'lobby', phase: room.phase, hostId: room.hostId, settings: room.settings, round: room.round,
     players: [...players.values()].filter(p => p.name).map(p => ({
-      id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, spectator: !!p.spectator, inRace: room.parts.includes(p.id) && !p.done,
+      id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, spectator: !!p.spectator, coins: p.profile.coins, inRace: room.parts.includes(p.id) && !p.done,
     })),
     results: room.phase === 'results' ? room.results : null,
     addresses: lanAddresses(),
@@ -294,7 +301,7 @@ function onConnect(ws, local = false) {
     console.log(`- ${p.name} poistui`);
     if (room.hostId === p.id) {
       const named = [...players.values()].filter(q => q.name);
-      const next = named.find(q => q.local) || named[0];
+      const next = named.slice().sort((a, b) => hostRank(b) - hostRank(a))[0];
       room.hostId = next ? next.id : null;
       if (next) feed(`👑 ${next.name} on nyt isäntä`);
     }
@@ -321,13 +328,14 @@ function onConnect(ws, local = false) {
       p.color = pickColor(m.color || p.profile.color);
       p.profile.color = p.color;
       const curHost = players.get(room.hostId);
-      if (!curHost || (p.local && !curHost.local)) {
+      if (isMaster(p)) p.spectator = true;
+      if (!curHost || hostRank(p) > hostRank(curHost)) {
         room.hostId = p.id;
-        if (curHost) feed(`👑 ${name} (palvelinkone) on nyt isäntä`);
+        if (curHost) feed(`👑 ${name} on nyt isäntä`);
       }
       saveProfiles();
       console.log(`+ ${name} liittyi`);
-      ws.send({ t: 'welcome', id: p.id, profile: p.profile });
+      ws.send({ t: 'welcome', id: p.id, profile: p.profile, admin: isAdmin(p) });
       if (room.phase === 'running') {
         ws.send({
           t: 'spectate', seed: room.seed, settings: room.settings,
@@ -372,6 +380,19 @@ function onConnect(ws, local = false) {
           p.freeVeh = m.v; sendProfile(p); broadcast(lobbyState());
         }
         break;
+      case 'admin': { // Isännän ylläpito: kolikoiden anto/vähennys
+        if (!isAdmin(p)) { ws.send({ t: 'feed', text: 'Ylläpito vain Isännälle palvelinkoneelta' }); break; }
+        const target = [...players.values()].find(q => q.id === Number(m.id) && q.name);
+        const add = Math.trunc(Number(m.add) || 0);
+        if (!target || !add || Math.abs(add) > 1000000) break;
+        target.profile.coins = Math.max(0, target.profile.coins + add);
+        saveProfiles(); sendProfile(target);
+        target.ws.send({ t: 'feed', text: add > 0 ? `🎁 Isäntä antoi sinulle ${add} kolikkoa!` : `Isäntä vähensi ${-add} kolikkoa` });
+        ws.send({ t: 'feed', text: `${target.name}: ${add > 0 ? '+' : ''}${add} kolikkoa (nyt ${target.profile.coins})` });
+        console.log(`* Isäntä → ${target.name}: ${add} (nyt ${target.profile.coins})`);
+        broadcast(lobbyState());
+        break;
+      }
       case 'sell': { // myynti puoleen ostohintaan; vakioautoa (maasturi) ei voi myydä
         const pr = p.profile, v = m.v;
         if (!VEHICLES[v] || v === 'maasturi' || !pr.owned.includes(v)) break;

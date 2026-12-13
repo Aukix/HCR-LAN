@@ -114,7 +114,7 @@ function onMsg(m) {
       if (S.ws) { const w = S.ws; S.ws = null; w.close(); }
       break;
     case 'welcome':
-      S.id = m.id; S.profile = m.profile;
+      S.id = m.id; S.profile = m.profile; S.admin = !!m.admin;
       initSpectator();
       $('#join-msg').textContent = '';
       show('lobby');
@@ -261,7 +261,16 @@ function renderLobby() {
   $('#players').innerHTML = L.players.map(p => `
     <li><span class="dot" style="background:${p.color}"></span>
     <b>${esc(p.name)}</b>${p.id === L.hostId ? ' <span title="Isäntä">👑</span>' : ''}${p.id === S.id ? ' <small>(sinä)</small>' : ''}
-    <small class="veh">${p.spectator ? '👀 katsoja' : esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.inRace ? ' · ajaa' : ''}</small></li>`).join('');
+    <small class="veh">${p.spectator ? '👀 katsoja' : esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.inRace ? ' · ajaa' : ''}${S.admin ? ` · <i class="coin"></i>${fmt(p.coins || 0)}` : ''}</small>
+    ${S.admin ? `<span class="adm"><button data-give="${p.id}" title="Anna kolikoita">🪙＋</button><button data-take="${p.id}" title="Vähennä kolikoita">－</button></span>` : ''}</li>`).join('');
+  if (S.admin) {
+    for (const b of document.querySelectorAll('#players [data-give],#players [data-take]')) b.onclick = () => {
+      const give = !!b.dataset.give, id = Number(b.dataset.give || b.dataset.take);
+      const who = L.players.find(q => q.id === id)?.name || '';
+      const n = Math.trunc(Number(prompt(`${give ? 'Anna' : 'Vähennä'} kolikoita pelaajalle ${who}:`, give ? '1000' : '500')) || 0);
+      if (n > 0) send({ t: 'admin', id, add: give ? n : -n });
+    };
+  }
   const wins = P.wins || 0, next = TROPHY_REWARDS.find(r => r.wins > wins);
   $('#trophies').innerHTML = `Sinun pokaalisi: <b>🏆 ${wins}</b>` + (next
     ? `<br>Seuraava palkinto ${next.wins} pokaalista: <i class="coin"></i>${fmt(next.coins)} (vielä ${next.wins - wins} voittoa)`
@@ -407,7 +416,7 @@ async function isServerMachine() {
 async function initSpectator() {
   let pref = localStorage.getItem('mm_spect');
   if (pref === null && await isServerMachine()) { pref = '1'; localStorage.setItem('mm_spect', '1'); }
-  if (pref === '1') send({ t: 'spectator', on: true });
+  if (pref === '1' || pref === '0') send({ t: 'spectator', on: pref === '1' });
 }
 $('#opt-spect').onchange = e => {
   localStorage.setItem('mm_spect', e.target.checked ? '1' : '0');
