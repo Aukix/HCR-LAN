@@ -1,0 +1,455 @@
+// Maasto, kerättävät esineet ja ajoneuvofysiikka.
+import { STAGES } from '../shared/data.js';
+
+export function hash32(i, seed) {
+  let h = Math.imul(i ^ 0x27d4eb2d, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+export function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const lat = (i, s) => hash32(i, s) * 2 - 1;
+function noise(x, s) {
+  const i = Math.floor(x), t = x - i;
+  const p0 = lat(i - 1, s), p1 = lat(i, s), p2 = lat(i + 1, s), p3 = lat(i + 2, s);
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+}
+const smooth01 = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+export class Terrain {
+  constructor(stageId, seed) {
+    this.stageId = stageId;
+    this.stage = STAGES[stageId];
+    this.seed = seed >>> 0;
+    this.dx = 0.5;
+    this.x0 = -60;
+    this.h = [];
+  }
+  base(x) {
+    if (x < -6) { const d = -6 - x; return this.base(-6) + d * d * 0.3 + d * 0.4; }
+    const st = this.stage;
+    let h = 0;
+    const xp = Math.max(0, x);
+    st.octaves.forEach((o, k) => {
+      const amp = Math.min(o.max, o.a * (1 + xp * o.g));
+      let n = noise(x / o.wl + k * 31.7, (this.seed + k * 7919) | 0);
+      if (o.ridge) n = (1 - Math.abs(n)) * 1.6 - 0.8;
+      h += amp * n;
+    });
+    const ramp = smooth01((x - 12) / 45);
+    return h * ramp + st.trend * Math.max(0, x - 30) * smooth01((x - 30) / 80);
+  }
+  // Hyppyri (Valtatie): palauttaa {p, len, h} jos x osuu hyppyrin kohdalle
+  rampAt(x) {
+    const r = this.stage.ramps;
+    if (!r || x < r.start) return null;
+    const k = Math.floor((x - r.start) / r.every);
+    const p = r.start + k * r.every + hash32(k, this.seed + 31) * (r.every - r.len - 40);
+    if (x < p || x >= p + r.len) return null;
+    return { p, len: r.len, h: r.h * Math.min(1.7, 1 + k * 0.05) };
+  }
+  // Laavakuoppa (Tulivuori): {a, b, kick, level}
+  pitK(k) {
+    const r = this.stage.pits;
+    const a = r.start + k * r.every + r.kick + 20 + hash32(k, this.seed + 77) * (r.every - r.kick - 60);
+    const w = Math.min(r.wMax, r.w0 + a * r.wInc);
+    const level = Math.min(this.base(a), this.base(a + w)) - r.depth * 0.45;
+    return { a, b: a + w, kick: r.kick, kickH: r.kickH, depth: r.depth, level };
+  }
+  pitAt(x) {
+    const r = this.stage.pits;
+    if (!r || x < r.start) return null;
+    const k = Math.floor((x - r.start) / r.every);
+    const pit = this.pitK(k);
+    return x >= pit.a - pit.kick && x <= pit.b ? pit : null;
+  }
+  pitsIn(x0, x1) {
+    const r = this.stage.pits, out = [];
+    if (!r) return out;
+    for (let k = Math.max(0, Math.floor((x0 - r.start) / r.every) - 1); r.start + k * r.every < x1; k++) out.push(this.pitK(k));
+    return out;
+  }
+  // Turvallinen uudelleensyntymäkohta (ei hyppyrin tai kuopan päällä)
+  safeX(x) {
+    const pit = this.pitAt(x) || this.pitAt(x + 6);
+    if (pit) return pit.a - pit.kick - 6;
+    const rp = this.rampAt(x) || this.rampAt(x + 4);
+    if (rp) return rp.p - 5;
+    return x;
+  }
+  raw(x) {
+    let h = this.base(x);
+    const rp = this.rampAt(x);
+    if (rp) { const t = (x - rp.p) / rp.len; h += rp.h * t * t; }
+    if (this.stage.pits) {
+      const pit = this.pitAt(x);
+      if (pit) {
+        if (x < pit.a) { const t = (x - (pit.a - pit.kick)) / pit.kick; h += pit.kickH * t * t; }
+        else { const e = Math.min(x - pit.a, pit.b - x); h -= pit.depth * smooth01(e / 1.2); }
+      }
+    }
+    return h;
+  }
+  // Katto (Kaivos)
+  get hasCeil() { return !!this.stage.ceiling; }
+  ci(i) {
+    if (i < 0) i = 0;
+    const c = (this.c ||= []);
+    const cf = this.stage.ceiling;
+    while (c.length <= i) {
+      const x = this.x0 + c.length * this.dx;
+      const sm = (this.base(x - 5) + this.base(x) + this.base(x + 5)) / 3;
+      const gap = cf.gap + cf.vary * noise(x / 22, (this.seed + 555) | 0) + (x < 20 ? (20 - x) * 0.3 : 0);
+      c.push(Math.max(sm + gap, this.hi(c.length) + cf.gap - cf.vary - 0.5));
+    }
+    return c[i];
+  }
+  ceil(x) {
+    const f = (x - this.x0) / this.dx, i = Math.floor(f), t = f - i;
+    const a = this.ci(i), b = this.ci(i + 1);
+    return a + (b - a) * t;
+  }
+  hi(i) {
+    if (i < 0) i = 0;
+    const h = this.h;
+    while (h.length <= i) h.push(this.raw(this.x0 + h.length * this.dx));
+    return h[i];
+  }
+  height(x) {
+    const f = (x - this.x0) / this.dx, i = Math.floor(f), t = f - i;
+    const a = this.hi(i), b = this.hi(i + 1);
+    return a + (b - a) * t;
+  }
+  slope(x) {
+    const i = Math.floor((x - this.x0) / this.dx);
+    return (this.hi(i + 1) - this.hi(i)) / this.dx;
+  }
+  normal(x, out) {
+    const s = this.slope(x), l = Math.sqrt(1 + s * s);
+    out.nx = -s / l; out.ny = 1 / l;
+    return out;
+  }
+  // Ympyrän ja maaston kosketus. Palauttaa tunkeuman, normaali out.nx/out.ny
+  circle(cx, cy, r, out) {
+    const hc = this.height(cx);
+    if (cy < hc) { this.normal(cx, out); out.d = (hc - cy) * out.ny + r; return out.d; }
+    let best = 0;
+    const dx = this.dx;
+    const i0 = Math.floor((cx - r - this.x0) / dx), i1 = Math.floor((cx + r - this.x0) / dx);
+    for (let i = i0; i <= i1; i++) {
+      const ax = this.x0 + i * dx, ay = this.hi(i), by = this.hi(i + 1);
+      const ex = dx, ey = by - ay, L2 = ex * ex + ey * ey;
+      let t = ((cx - ax) * ex + (cy - ay) * ey) / L2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const vx = cx - (ax + ex * t), vy = cy - (ay + ey * t);
+      const d2 = vx * vx + vy * vy;
+      if (d2 < r * r) {
+        const d = Math.sqrt(d2), pen = r - d;
+        if (pen > best) {
+          best = pen;
+          if (d > 1e-6) { out.nx = vx / d; out.ny = vy / d; } else { const L = Math.sqrt(L2); out.nx = -ey / L; out.ny = ex / L; }
+        }
+      }
+    }
+    out.d = best;
+    return best;
+  }
+}
+
+// Kolikot ja bensakanisterit – deterministiset siemenestä, joten kaikilla pelaajilla samat paikat.
+export class Pickups {
+  constructor(terrain, seed) {
+    this.t = terrain;
+    this.coins = []; this.fuel = [];
+    this.rc = mulberry32(seed ^ 0x5bd1e995);
+    this.rf = mulberry32(seed ^ 0x1b873593);
+    this.nextFuel = 140; this.fi = 0; this.nextCoin = 30;
+    this.ci = 0; this.fiDone = 0; // ensimmäinen mahdollisesti näkyvä indeksi
+  }
+  gen(upTo) {
+    while (this.nextFuel < upTo + 60) {
+      const x = this.nextFuel;
+      this.fuel.push({ x, y: this.t.height(x) + 0.6, taken: false });
+      this.fi++;
+      this.nextFuel += Math.min(1500, 200 + 100 * this.fi) + this.rf() * 50;
+    }
+    while (this.nextCoin < upTo) {
+      const x0 = this.nextCoin;
+      const n = 5 + Math.floor(this.rc() * 5);
+      const v = x0 < 600 ? 5 : x0 < 1500 ? 10 : x0 < 3000 ? 20 : 40;
+      for (let k = 0; k < n; k++) {
+        const x = x0 + k * 1.15;
+        if (this.fuel.some(f => Math.abs(f.x - x) < 4)) continue;
+        this.coins.push({ x, y: this.t.height(x) + 1.0, v, taken: false });
+      }
+      this.nextCoin += n * 1.15 + 50 + this.rc() * 60;
+    }
+  }
+}
+
+// ---------------- ajoneuvo ----------------
+const SUB_HZ = 600;
+const PERP_W = 230; // jousituksen sivuttaistuen jäykkyys (rad/s)
+const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytkin
+
+function trailerParams(td) {
+  return {
+    mass: td.mass, wheelMass: td.wheelMass, k: td.k, zeta: td.zeta, travel: td.travel, susLen: td.susLen,
+    grip: 1, torque: 0, maxSpeed: 1, reverse: 0, reaction: 0, airAcc: 0, airMax: 0, stageGrip: {}, thrust: 0, fuelUse: 0,
+  };
+}
+
+export class Car {
+  constructor(def, params, terrain, x = 0) {
+    this.def = def; this.p = params; this.T = terrain;
+    const st = terrain.stage;
+    this.g = st.gravity;
+    this.gScale = Math.min(1, this.g / 9.81);
+    this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
+    this.drag = st.drag || 0;
+    this.m = params.mass;
+    this.I = (this.m * (def.w * def.w + def.h * def.h)) / 12;
+    const mc = this.m / def.wheels.length;
+    this.c = 2 * params.zeta * Math.sqrt(params.k * mc);
+    this.wh = def.wheels.map(wd => {
+      const m = params.wheelMass;
+      return {
+        ax: wd.ax, ay: wd.ay, r: wd.r, drive: wd.drive, gripF: wd.grip ?? 1,
+        m, I: 0.5 * m * wd.r * wd.r, x: 0, y: 0, vx: 0, vy: 0, rot: 0, om: 0, tq: 0, fx: 0, fy: 0,
+        contact: false, cn: { d: 0, nx: 0, ny: 1 },
+        kp: m * PERP_W * PERP_W, cp: 2 * 0.8 * Math.sqrt(m * PERP_W * PERP_W * m),
+      };
+    });
+    this.tmp = { d: 0, nx: 0, ny: 1 };
+    this.ex = [0, 0, 0];
+    this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
+    this.place(x);
+  }
+  place(x) {
+    const T = this.T;
+    const s = T.slope(x);
+    this.a = Math.atan(s);
+    let maxDrop = 0;
+    for (const w of this.wh) maxDrop = Math.max(maxDrop, -(w.ay - this.p.susLen - w.r));
+    this.x = x;
+    this.y = T.height(x) + maxDrop / Math.cos(this.a) + 0.15;
+    this.vx = this.vy = this.w = 0;
+    const c = Math.cos(this.a), sn = Math.sin(this.a);
+    for (const w of this.wh) {
+      const lx = w.ax, ly = w.ay - this.p.susLen;
+      w.x = this.x + lx * c - ly * sn; w.y = this.y + lx * sn + ly * c;
+      w.vx = w.vy = w.om = 0;
+    }
+    this.crashed = false; this.grounded = false; this.hullContact = false;
+    if (this.trailers && this.trailers.length) {
+      let px = x, back = this.def.hitch;
+      this.def.trailers.forEach((td, i) => {
+        px = px + back[0] - td.hitchFront[0] - 0.05;
+        this.trailers[i].place(px);
+        back = td.hitchBack;
+      });
+    }
+  }
+  // Kytkinvoimat veturin ja vaunujen välillä (jousi + vaimennin + taittumisraja)
+  hitches() {
+    let a = this, ha = this.def.hitch;
+    this.ex[0] = this.ex[1] = this.ex[2] = 0;
+    this.def.trailers.forEach((td, i) => {
+      const b = this.trailers[i], hb = td.hitchFront;
+      b.ex[0] = b.ex[1] = b.ex[2] = 0;
+      const ca = Math.cos(a.a), sa = Math.sin(a.a), cb = Math.cos(b.a), sb = Math.sin(b.a);
+      const rax = ha[0] * ca - ha[1] * sa, ray = ha[0] * sa + ha[1] * ca;
+      const rbx = hb[0] * cb - hb[1] * sb, rby = hb[0] * sb + hb[1] * cb;
+      const dx = b.x + rbx - (a.x + rax), dy = b.y + rby - (a.y + ray);
+      const vx = (b.vx - b.w * rby) - (a.vx - a.w * ray), vy = (b.vy + b.w * rbx) - (a.vy + a.w * rax);
+      const Fx = -HITCH_K * dx - HITCH_C * vx, Fy = -HITCH_K * dy - HITCH_C * vy;
+      b.ex[0] += Fx; b.ex[1] += Fy; b.ex[2] += rbx * Fy - rby * Fx;
+      a.ex[0] -= Fx; a.ex[1] -= Fy; a.ex[2] -= rax * Fy - ray * Fx;
+      const da = b.a - a.a, ex = Math.abs(da) - HITCH_ANG;
+      if (ex > 0) {
+        const tq = -Math.sign(da) * ex * 6000 - (b.w - a.w) * 300;
+        b.ex[2] += tq; a.ex[2] -= tq;
+      }
+      a = b; ha = td.hitchBack;
+    });
+  }
+  get speed() { return Math.hypot(this.vx, this.vy); }
+  // gas/brake 0..1
+  step(dt, gas, brake) {
+    const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
+    let g = false, hc = false;
+    const tr = this.trailers.length;
+    for (let i = 0; i < n; i++) {
+      if (tr) this.hitches();
+      this.sub(h, gas, brake);
+      if (tr) for (const t of this.trailers) t.sub(h, 0, 0);
+      g ||= this.grounded; hc ||= this.hullContact;
+    }
+    this.groundedAny = g; this.hullAny = hc;
+  }
+  applyImp(jx, jy, rx, ry) {
+    this.vx += jx / this.m; this.vy += jy / this.m;
+    this.w += (rx * jy - ry * jx) / this.I;
+  }
+  bodyContact(rx, ry, nx, ny, depth, mu, e) {
+    const vpx = this.vx - this.w * ry, vpy = this.vy + this.w * rx;
+    const vn = vpx * nx + vpy * ny;
+    if (vn < 0) {
+      const rn = rx * ny - ry * nx;
+      const Jn = (-(1 + e) * vn) / (1 / this.m + (rn * rn) / this.I);
+      this.applyImp(Jn * nx, Jn * ny, rx, ry);
+      const tx = ny, ty = -nx;
+      const vt = (this.vx - this.w * ry) * tx + (this.vy + this.w * rx) * ty;
+      const rt = rx * ty - ry * tx;
+      let Jt = -vt / (1 / this.m + (rt * rt) / this.I);
+      const lim = mu * Jn;
+      Jt = clamp(Jt, -lim, lim);
+      this.applyImp(Jt * tx, Jt * ty, rx, ry);
+    }
+    const corr = Math.max(0, depth - 0.005) * 0.35;
+    this.x += nx * corr; this.y += ny * corr;
+  }
+  sub(h, gas, brake) {
+    const p = this.p, T = this.T;
+    const c = Math.cos(this.a), s = Math.sin(this.a);
+    const ux = s, uy = -c, nx = c, ny = s;
+    let fx = this.ex[0], fy = -this.m * this.g + this.ex[1], tq = this.ex[2];
+    const lo = p.susLen - p.travel, hi = p.susLen + p.travel * 0.35;
+    for (const w of this.wh) {
+      const rax = w.ax * c - w.ay * s, ray = w.ax * s + w.ay * c;
+      const dx = w.x - (this.x + rax), dy = w.y - (this.y + ray);
+      const sl = dx * ux + dy * uy, el = dx * nx + dy * ny;
+      const rvx = w.vx - (this.vx - this.w * ray), rvy = w.vy - (this.vy + this.w * rax);
+      const vs = rvx * ux + rvy * uy, ve = rvx * nx + rvy * ny;
+      let Fs = -(p.k * (sl - p.susLen) + this.c * vs);
+      if (sl < lo) Fs += -w.kp * 0.25 * (sl - lo) - w.cp * 0.5 * vs;
+      else if (sl > hi) Fs += -w.kp * 0.25 * (sl - hi) - w.cp * 0.5 * vs;
+      const Fe = -(w.kp * el + w.cp * ve);
+      const Fx = ux * Fs + nx * Fe, Fy = uy * Fs + ny * Fe;
+      w.fx = Fx; w.fy = Fy - w.m * this.g;
+      fx -= Fx; fy -= Fy;
+      tq -= rax * Fy - ray * Fx;
+      // moottori
+      let tw = 0;
+      if (w.drive) {
+        const omMax = p.maxSpeed / w.r;
+        if (gas > 0) tw = -p.torque * gas * clamp(1 - -w.om / omMax, 0, 1);
+        else if (brake > 0) tw = p.torque * p.reverse * brake * clamp(1 - w.om / (omMax * 0.45), 0, 1);
+      } else if (brake > 0 && w.om < 0) {
+        tw = Math.min(p.torque * 0.4, (-w.om * w.I) / h); // jarru vapaasti pyörivään pyörään
+      }
+      if (!gas && !brake) tw += -w.om * w.I * 0.8;
+      w.tq = tw;
+      if (w.drive) tq -= tw * p.reaction * this.gScale;
+    }
+    // rakettimoottori
+    if (p.thrust && gas > 0 && !this.crashed && this.vx * c + this.vy * s < 45) {
+      fx += c * p.thrust * this.m * gas; fy += s * p.thrust * this.m * gas;
+    }
+    // ilmaohjaus
+    this.airTime = this.grounded ? 0 : (this.airTime || 0) + h;
+    if (!this.grounded && !this.crashed) {
+      const dir = gas > 0 ? 1 : brake > 0 ? -1 : 0;
+      const k = clamp((this.airTime - 0.12) / 0.2, 0, 1);
+      if (dir && k > 0 && dir * this.w < p.airMax) tq += dir * p.airAcc * this.I * k;
+    }
+    this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
+    this.w *= 1 - 0.12 * h;
+    this.vx *= 1 - 0.015 * h;
+    for (const w of this.wh) {
+      w.vx += (w.fx / w.m) * h; w.vy += (w.fy / w.m) * h; w.om += (w.tq / w.I) * h;
+    }
+    // pyörät vs maa
+    let any = false;
+    for (const w of this.wh) {
+      const d = T.circle(w.x, w.y, w.r, w.cn);
+      w.contact = d > 0;
+      if (d > 0) {
+        any = true;
+        const cnx = w.cn.nx, cny = w.cn.ny;
+        w.x += cnx * d; w.y += cny * d;
+        const vn = w.vx * cnx + w.vy * cny;
+        let Jn = 0;
+        if (vn < 0) { Jn = -vn * w.m; w.vx -= vn * cnx; w.vy -= vn * cny; }
+        const tx = cny, ty = -cnx;
+        const rcx = -cnx * w.r, rcy = -cny * w.r;
+        const vt = (w.vx - w.om * rcy) * tx + (w.vy + w.om * rcx) * ty;
+        let Jt = -vt / (1 / w.m + (w.r * w.r) / w.I);
+        const lim = this.mu * w.gripF * Jn;
+        Jt = clamp(Jt, -lim, lim);
+        w.vx += (Jt * tx) / w.m; w.vy += (Jt * ty) / w.m; w.om += (w.r * Jt) / w.I;
+        w.slip = Math.abs(vt);
+        if (this.drag) { w.om *= 1 - this.drag * h; w.vx *= 1 - this.drag * 0.5 * h; }
+      }
+      if (T.hasCeil) {
+        const cy = T.ceil(w.x), d2 = w.y + w.r - cy;
+        if (d2 > 0) { w.y -= d2; if (w.vy > 0) w.vy = 0; }
+      }
+    }
+    this.grounded = any;
+    // runko vs maa
+    let hcon = false;
+    const tmp = this.tmp;
+    for (const [lx, ly] of this.def.hull) {
+      const rx = lx * c - ly * s, ry = lx * s + ly * c;
+      const px = this.x + rx, py = this.y + ry;
+      const hgt = T.height(px);
+      if (py < hgt) {
+        T.normal(px, tmp);
+        this.bodyContact(rx, ry, tmp.nx, tmp.ny, (hgt - py) * tmp.ny, 0.6, 0.15);
+        hcon = true;
+      }
+    }
+    for (const [lx, ly, r] of this.def.crash) {
+      const rx = lx * c - ly * s, ry = lx * s + ly * c;
+      const d = T.circle(this.x + rx, this.y + ry, r, tmp);
+      if (d > 0) {
+        this.crashed = true; hcon = true;
+        this.bodyContact(rx - tmp.nx * r, ry - tmp.ny * r, tmp.nx, tmp.ny, d, 0.6, 0.2);
+      }
+      if (T.hasCeil) {
+        const top = this.y + ry + r - T.ceil(this.x + rx);
+        if (top > 0) { this.crashed = true; this.bodyContact(rx, ry + r, 0, -1, top, 0.5, 0.2); }
+      }
+    }
+    if (T.hasCeil) {
+      for (const [lx, ly] of this.def.hull) {
+        const rx = lx * c - ly * s, ry = lx * s + ly * c;
+        const d = this.y + ry - T.ceil(this.x + rx);
+        if (d > 0) { this.bodyContact(rx, ry, 0, -1, d, 0.5, 0.1); hcon = true; }
+      }
+    }
+    this.hullContact = hcon;
+    // integrointi
+    this.x += this.vx * h; this.y += this.vy * h; this.a += this.w * h;
+    for (const w of this.wh) { w.x += w.vx * h; w.y += w.vy * h; w.rot += w.om * h; }
+  }
+  // Osuuko auto laavaan?
+  inLava() {
+    if (!this.T.stage.pits) return false;
+    const pit = this.T.pitAt(this.x);
+    const chk = (x, y) => { const p = this.T.pitAt(x); return p && x > p.a && x < p.b && y < p.level; };
+    if (pit && chk(this.x, this.y - 0.2)) return true;
+    return this.wh.some(w => chk(w.x, w.y - w.r * 0.3));
+  }
+  // verkkoa varten tiivis tila
+  pack() {
+    const r = v => Math.round(v * 1000) / 1000;
+    const out = [r(this.x), r(this.y), r(this.a)];
+    for (const w of this.wh) out.push(r(w.x), r(w.y), r(w.rot % (Math.PI * 2)));
+    for (const t of this.trailers) {
+      out.push(r(t.x), r(t.y), r(t.a));
+      for (const w of t.wh) out.push(r(w.x), r(w.y), r(w.rot % (Math.PI * 2)));
+    }
+    return out;
+  }
+}

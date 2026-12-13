@@ -1,0 +1,10 @@
+{
+  "name": "Mäkimestari LAN",
+  "short_name": "Mäkimestari",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#16212e",
+  "theme_color": "#16212e",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

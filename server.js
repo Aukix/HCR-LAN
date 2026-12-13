@@ -1,0 +1,399 @@
+// Mäkimestari LAN – palvelin. Käynnistys: node server.js  (portti: PORT-ympäristömuuttuja, oletus 8080)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import {
+  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost,
+} from './public/shared/data.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const DATA_DIR = path.join(ROOT, 'data');
+const PROFILE_FILE = path.join(DATA_DIR, 'profiles.json');
+const PORT = Number(process.env.PORT) || 8080;
+
+// ---------- profiilit ----------
+let profiles = {};
+try { profiles = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8')); } catch { profiles = {}; }
+let saveTimer = null;
+function saveProfiles() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(PROFILE_FILE + '.tmp', JSON.stringify(profiles, null, 1));
+      fs.renameSync(PROFILE_FILE + '.tmp', PROFILE_FILE);
+    } catch (e) { console.error('Profiilien tallennus epäonnistui:', e.message); }
+  }, 300);
+}
+function getProfile(name) {
+  const key = name.toLowerCase();
+  if (!profiles[key]) profiles[key] = { name, coins: 0, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, color: null };
+  const p = profiles[key];
+  p.wins ||= 0;
+  p.trophyRewards ||= [];
+  p.owned = p.owned.filter(v => VEHICLES[v]);
+  if (!p.owned.includes('maasturi')) p.owned.unshift('maasturi');
+  if (!VEHICLES[p.selected] || !p.owned.includes(p.selected)) p.selected = 'maasturi';
+  return p;
+}
+
+// ---------- staattiset tiedostot ----------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+};
+const server = http.createServer((req, res) => {
+  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url === '/') url = '/index.html';
+  const file = path.normalize(path.join(PUBLIC, url));
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Ei löydy'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+// ---------- minimaalinen WebSocket ----------
+class WsConn {
+  constructor(socket) {
+    this.sock = socket; this.buf = Buffer.alloc(0); this.frags = []; this.fragOp = 0; this.open = true;
+    this.onmessage = () => {}; this.onclose = () => {};
+    socket.on('data', d => { this.buf = Buffer.concat([this.buf, d]); try { this.parse(); } catch { this.close(); } });
+    socket.on('close', () => this.closed());
+    socket.on('end', () => this.closed());
+    socket.on('error', () => this.closed());
+  }
+  closed() { if (!this.open) return; this.open = false; this.onclose(); }
+  parse() {
+    for (;;) {
+      const b = this.buf;
+      if (b.length < 2) return;
+      const fin = b[0] & 0x80, op = b[0] & 0x0f, masked = b[1] & 0x80;
+      let len = b[1] & 0x7f, off = 2;
+      if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10; }
+      if (len > 1 << 20) throw new Error('liian iso');
+      const maskOff = off; if (masked) off += 4;
+      if (b.length < off + len) return;
+      const payload = Buffer.from(b.subarray(off, off + len));
+      if (masked) for (let i = 0; i < len; i++) payload[i] ^= b[maskOff + (i & 3)];
+      this.buf = b.subarray(off + len);
+      if (op === 0x8) { this.sendRaw(0x88, Buffer.alloc(0)); this.sock.end(); this.closed(); return; }
+      if (op === 0x9) { this.sendRaw(0x8a, payload); continue; }
+      if (op === 0xa) continue;
+      if (op !== 0) { this.fragOp = op; this.frags = []; }
+      this.frags.push(payload);
+      if (fin) {
+        const msg = Buffer.concat(this.frags); this.frags = [];
+        if (this.fragOp === 1) this.onmessage(msg.toString('utf8'));
+      }
+    }
+  }
+  sendRaw(b0, p) {
+    if (!this.open || this.sock.destroyed) return;
+    let h;
+    if (p.length < 126) h = Buffer.from([b0, p.length]);
+    else if (p.length < 65536) { h = Buffer.alloc(4); h[0] = b0; h[1] = 126; h.writeUInt16BE(p.length, 2); }
+    else { h = Buffer.alloc(10); h[0] = b0; h[1] = 127; h.writeBigUInt64BE(BigInt(p.length), 2); }
+    this.sock.write(Buffer.concat([h, p]));
+  }
+  send(obj) { this.sendRaw(0x81, Buffer.from(JSON.stringify(obj))); }
+  close() { try { this.sock.destroy(); } catch {} this.closed(); }
+}
+
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key || String(req.headers.upgrade).toLowerCase() !== 'websocket') return socket.destroy();
+  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true);
+  onConnect(new WsConn(socket));
+});
+
+// ---------- peli ----------
+const players = new Map(); // id -> pelaaja
+let nextId = 1;
+const room = {
+  phase: 'lobby', // lobby | running | results
+  hostId: null,
+  settings: { stage: 'niitty', mode: 'distance', raceLen: 1000, upgrades: 'own' },
+  seed: 1, round: 0, startedAt: 0, results: null, parts: [],
+};
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) {
+    if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${PORT}`);
+  }
+  return out;
+}
+
+function lobbyState() {
+  return {
+    t: 'lobby', phase: room.phase, hostId: room.hostId, settings: room.settings, round: room.round,
+    players: [...players.values()].filter(p => p.name).map(p => ({
+      id: p.id, name: p.name, color: p.color, vehicle: p.profile.selected, wins: p.profile.wins || 0, inRace: room.parts.includes(p.id) && !p.done,
+    })),
+    results: room.phase === 'results' ? room.results : null,
+    addresses: lanAddresses(),
+  };
+}
+function broadcast(obj, except) { for (const p of players.values()) if (p.name && p !== except) p.ws.send(obj); }
+function sendProfile(p) { p.ws.send({ t: 'profile', profile: p.profile }); }
+function feed(text) { broadcast({ t: 'feed', text }); }
+
+function pickColor(wanted) {
+  const used = new Set([...players.values()].map(p => p.color));
+  if (wanted && COLORS.includes(wanted) && !used.has(wanted)) return wanted;
+  return COLORS.find(c => !used.has(c)) || COLORS[Math.floor(Math.random() * COLORS.length)];
+}
+
+function upgradesFor(p) {
+  const r = room.settings.upgrades;
+  const v = p.profile.selected;
+  if (r === 'none') return {};
+  if (r === 'max') return Object.fromEntries(UPGRADES.map(u => [u.id, MAX_LVL]));
+  return { ...(p.profile.upg[v] || {}) };
+}
+
+function startRound() {
+  room.round++;
+  room.seed = (Math.random() * 2 ** 31) >>> 0;
+  room.phase = 'running';
+  room.startedAt = Date.now() + 3000;
+  room.results = null;
+  room.parts = [...players.values()].filter(p => p.name).map(p => p.id);
+  const parts = [];
+  for (const id of room.parts) {
+    const p = players.get(id);
+    Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null });
+    parts.push({ id, name: p.name, color: p.color, vehicle: p.profile.selected, upg: upgradesFor(p) });
+  }
+  broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round });
+  broadcast(lobbyState());
+}
+
+function checkRoundEnd(force = false) {
+  if (room.phase !== 'running') return;
+  const active = room.parts.map(id => players.get(id)).filter(Boolean);
+  if (!force && active.some(p => !p.done)) return;
+  const race = room.settings.mode === 'race';
+  const list = active.map(p => ({
+    id: p.id, name: p.name, color: p.color, vehicle: p.profile.selected,
+    dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0,
+  }));
+  list.sort((a, b) => {
+    if (race) {
+      const af = a.time != null, bf = b.time != null;
+      if (af && bf) return a.time - b.time;
+      if (af !== bf) return af ? -1 : 1;
+    }
+    return b.dist - a.dist;
+  });
+  // Bonukset ja pokaali vain oikeasti ajaneille (vähintään 100 m tai maalissa)
+  const ok = r => r.dist >= 100 || r.reason === 'finish';
+  if (list.length >= 2) {
+    const bonus = [300, 150, 75];
+    list.forEach((r, i) => {
+      r.bonus = ok(r) ? bonus[i] || 0 : 0;
+      const p = players.get(r.id);
+      if (p && r.bonus) { p.profile.coins += r.bonus; sendProfile(p); }
+    });
+    const w = ok(list[0]) ? players.get(list[0].id) : null;
+    if (w) {
+      const pr = w.profile;
+      pr.wins = (pr.wins || 0) + 1;
+      for (const r of TROPHY_REWARDS) {
+        if (pr.wins >= r.wins && !pr.trophyRewards.includes(r.wins)) {
+          pr.trophyRewards.push(r.wins);
+          pr.coins += r.coins;
+          w.award = { wins: r.wins, coins: r.coins };
+          feed(`🏆 ${w.name} saavutti ${r.wins} pokaalia ja sai ${r.coins} kolikkoa!`);
+        }
+      }
+      sendProfile(w);
+    }
+  }
+  saveProfiles();
+  room.results = list;
+  room.phase = 'results';
+  room.parts = [];
+  broadcast({ t: 'results', results: list, settings: room.settings });
+  for (const p of players.values()) if (p.award) { p.ws.send({ t: 'award', ...p.award, total: p.profile.wins }); p.award = null; }
+  broadcast(lobbyState());
+}
+
+function onConnect(ws) {
+  const p = { id: nextId++, ws, name: null, color: null, profile: null, done: true, dist: 0, state: null };
+  players.set(p.id, p);
+
+  ws.onclose = () => {
+    players.delete(p.id);
+    if (!p.name) return;
+    console.log(`- ${p.name} poistui`);
+    if (room.hostId === p.id) {
+      const next = [...players.values()].find(q => q.name);
+      room.hostId = next ? next.id : null;
+    }
+    room.parts = room.parts.filter(id => id !== p.id);
+    if (room.phase === 'running' && room.parts.length === 0) { room.phase = 'lobby'; }
+    feed(`${p.name} poistui pelistä`);
+    checkRoundEnd();
+    broadcast(lobbyState());
+  };
+
+  ws.onmessage = raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (typeof m !== 'object' || !m) return;
+    const isHost = room.hostId === p.id;
+
+    if (m.t === 'hello') {
+      const name = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 16);
+      if (!name) return ws.send({ t: 'error', text: 'Anna nimi' });
+      if ([...players.values()].some(q => q !== p && q.name && q.name.toLowerCase() === name.toLowerCase())) {
+        return ws.send({ t: 'error', text: 'Nimi on jo käytössä tässä pelissä' });
+      }
+      p.name = name;
+      p.profile = getProfile(name);
+      p.color = pickColor(m.color || p.profile.color);
+      p.profile.color = p.color;
+      if (!room.hostId || !players.has(room.hostId)) room.hostId = p.id;
+      saveProfiles();
+      console.log(`+ ${name} liittyi`);
+      ws.send({ t: 'welcome', id: p.id, profile: p.profile });
+      if (room.phase === 'running') {
+        ws.send({
+          t: 'spectate', seed: room.seed, settings: room.settings,
+          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.profile.selected })),
+        });
+      }
+      feed(`${name} liittyi peliin`);
+      broadcast(lobbyState());
+      return;
+    }
+    if (!p.name) return;
+
+    switch (m.t) {
+      case 'rename': {
+        const name = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 16);
+        if (!name) { ws.send({ t: 'renameError', text: 'Anna nimi' }); break; }
+        const oldKey = p.name.toLowerCase(), newKey = name.toLowerCase();
+        if (newKey !== oldKey) {
+          if (profiles[newKey]) { ws.send({ t: 'renameError', text: 'Tällä nimellä on jo toinen profiili' }); break; }
+          if ([...players.values()].some(q => q !== p && q.name && q.name.toLowerCase() === newKey)) { ws.send({ t: 'renameError', text: 'Nimi on jo käytössä' }); break; }
+          profiles[newKey] = p.profile;
+          delete profiles[oldKey];
+        }
+        const old = p.name;
+        p.name = name; p.profile.name = name;
+        saveProfiles();
+        ws.send({ t: 'renamed', name });
+        sendProfile(p);
+        if (old !== name) feed(`${old} vaihtoi nimekseen ${name}`);
+        broadcast(lobbyState());
+        break;
+      }
+      case 'color':
+        if (COLORS.includes(m.color) && ![...players.values()].some(q => q !== p && q.color === m.color)) {
+          p.color = m.color; p.profile.color = m.color; saveProfiles(); broadcast(lobbyState());
+        }
+        break;
+      case 'vehicle':
+        if (VEHICLES[m.v] && p.profile.owned.includes(m.v)) {
+          p.profile.selected = m.v; saveProfiles(); sendProfile(p); broadcast(lobbyState());
+        }
+        break;
+      case 'buy': {
+        const pr = p.profile;
+        if (m.kind === 'vehicle' && VEHICLES[m.v] && !pr.owned.includes(m.v)) {
+          const cost = VEHICLES[m.v].price;
+          if (pr.coins >= cost) { pr.coins -= cost; pr.owned.push(m.v); pr.selected = m.v; }
+        } else if (m.kind === 'upg' && VEHICLES[m.v] && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
+          const lv = (pr.upg[m.v] ||= {});
+          const cur = lv[m.stat] || 0;
+          if (cur < MAX_LVL) {
+            const cost = upgradeCost(m.v, cur);
+            if (pr.coins >= cost) { pr.coins -= cost; lv[m.stat] = cur + 1; }
+          }
+        }
+        saveProfiles(); sendProfile(p); broadcast(lobbyState());
+        break;
+      }
+      case 'settings':
+        if (!isHost || room.phase === 'running') break;
+        if (STAGES[m.stage]) room.settings.stage = m.stage;
+        if (MODES[m.mode]) room.settings.mode = m.mode;
+        if (RACE_LENGTHS.includes(Number(m.raceLen))) room.settings.raceLen = Number(m.raceLen);
+        if (UPGRADE_RULES[m.upgrades]) room.settings.upgrades = m.upgrades;
+        broadcast(lobbyState());
+        break;
+      case 'start':
+        if (isHost && room.phase !== 'running') startRound();
+        break;
+      case 'tolobby':
+        if (isHost && room.phase === 'results') { room.phase = 'lobby'; broadcast(lobbyState()); }
+        break;
+      case 'end':
+        if (isHost && room.phase === 'running') checkRoundEnd(true);
+        break;
+      case 'st':
+        if (room.phase === 'running' && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40) {
+          p.state = m.s;
+          if (!p.done && typeof m.s[0] === 'number') p.dist = Math.max(p.dist, Number(m.d) || 0);
+        }
+        break;
+      case 'ev':
+        if (typeof m.text === 'string') feed(`${p.name}: ${m.text.slice(0, 60)}`);
+        break;
+      case 'coins': { // kerätyt kolikot kesken kierroksen (tallennetaan heti)
+        const c = Math.max(0, Math.min(200000, Math.floor(Number(m.c) || 0)));
+        if (c) { p.profile.coins += c; p.coinsRound += c; saveProfiles(); sendProfile(p); }
+        break;
+      }
+      case 'done': {
+        if (room.phase !== 'running' || !room.parts.includes(p.id) || p.done) break;
+        p.done = true;
+        p.dist = Math.max(p.dist, Number(m.dist) || 0);
+        p.reason = ['crash', 'fuel', 'finish', 'quit'].includes(m.reason) ? m.reason : 'quit';
+        if (p.reason === 'finish') p.time = Math.max(0, (Date.now() - room.startedAt) / 1000);
+        const st = room.settings.stage;
+        if (room.settings.mode === 'distance' && p.dist > (p.profile.best[st] || 0)) {
+          p.profile.best[st] = Math.round(p.dist);
+          feed(`${p.name} teki uuden ennätyksen: ${Math.round(p.dist)} m (${STAGES[st].name})!`);
+        }
+        saveProfiles();
+        const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: `maalissa ${p.time?.toFixed(1)} s`, quit: 'luovutti' }[p.reason];
+        feed(`${p.name} – ${why} (${Math.round(p.dist)} m)`);
+        checkRoundEnd();
+        broadcast(lobbyState());
+        break;
+      }
+    }
+  };
+}
+
+// Sijaintipäivitykset kaikille 20 kertaa sekunnissa
+setInterval(() => {
+  if (room.phase !== 'running') return;
+  const snap = [];
+  for (const id of room.parts) { const p = players.get(id); if (p && p.state) snap.push([id, p.state]); }
+  if (snap.length) broadcast({ t: 'snap', p: snap });
+}, 50);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('\n  ===  MÄKIMESTARI LAN  ===\n');
+  console.log(`  Tällä koneella:   http://localhost:${PORT}`);
+  const addrs = lanAddresses();
+  if (addrs.length) { console.log('  Puhelimille / kavereille (sama WLAN):'); for (const a of addrs) console.log('     ' + a); }
+  console.log('\n  Sulje palvelin painamalla Ctrl+C.\n');
+});
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE') console.error(`Portti ${PORT} on jo käytössä. Onko peli jo käynnissä toisessa ikkunassa?`);
+  else console.error(e);
+  process.exit(1);
+});

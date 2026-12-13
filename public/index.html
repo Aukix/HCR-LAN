@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#16212e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mäkimestari">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Mäkimestari LAN</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="rotate"><div>📱 ↻</div>Käännä puhelin vaakatasoon</div>
+
+<section id="s-join" class="screen active">
+  <div class="panel narrow">
+    <h1>Mäkimestari <span>LAN</span></h1>
+    <p class="hint">Mäkiajoa kavereiden kanssa kotiverkossa</p>
+    <label>Nimesi<input id="name" maxlength="16" autocomplete="off" autocapitalize="words" placeholder="esim. Aulis"></label>
+    <div class="colors" id="join-colors"></div>
+    <button id="btn-join" class="big">Liity peliin</button>
+    <p id="join-msg" class="msg"></p>
+  </div>
+</section>
+
+<section id="s-lobby" class="screen">
+  <header class="bar">
+    <h2>Mäkimestari <span>LAN</span></h2>
+    <div class="coins" id="lobby-coins"></div>
+    <button id="btn-settings" class="small" title="Asetukset">⚙</button>
+    <button id="btn-fs" class="small" title="Koko näyttö">⛶</button>
+  </header>
+  <div class="cols">
+    <div class="panel"><h3>Pelaajat</h3><ul id="players"></ul><p class="hint" id="trophies"></p><p class="hint" id="addr"></p></div>
+    <div class="panel">
+      <h3>Asetukset</h3>
+      <label>Kenttä<select id="set-stage"></select></label>
+      <label>Pelimuoto<select id="set-mode"></select></label>
+      <label id="lbl-len">Kisan pituus<select id="set-len"></select></label>
+      <label>Päivitykset<select id="set-upg"></select></label>
+      <p class="hint" id="stage-desc"></p>
+      <p class="hint" id="best"></p>
+    </div>
+    <div class="panel">
+      <h3>Ajoneuvo</h3>
+      <canvas id="my-car" class="preview"></canvas>
+      <div id="my-car-name"></div>
+      <button id="btn-garage">🔧 Autotalli</button>
+      <div class="colors small" id="lobby-colors"></div>
+    </div>
+  </div>
+  <footer class="bar">
+    <button id="btn-start" class="big">▶ Aloita kierros</button>
+    <button id="btn-watch">👀 Katso kierrosta</button>
+    <span id="wait-msg" class="hint"></span>
+  </footer>
+  <div id="feed-lobby" class="feed"></div>
+</section>
+
+<section id="s-garage" class="screen">
+  <header class="bar">
+    <button id="btn-back">← Takaisin</button>
+    <h2>Autotalli</h2>
+    <div class="coins" id="garage-coins"></div>
+  </header>
+  <div class="garage">
+    <div id="vehicles" class="vgrid"></div>
+    <div class="panel upg">
+      <canvas id="g-car" class="preview"></canvas>
+      <h3 id="g-name"></h3>
+      <p id="g-desc" class="hint"></p>
+      <div id="g-action"></div>
+      <div id="upgrades"></div>
+    </div>
+  </div>
+</section>
+
+<section id="s-results" class="screen">
+  <div class="panel wide">
+    <h2 id="res-title">Tulokset</h2>
+    <p id="res-award" class="award hidden"></p>
+    <div class="tablewrap"><table id="res-table"></table></div>
+    <div class="row">
+      <button id="btn-again" class="big">↻ Aja uudestaan</button>
+      <button id="btn-tolobby">Aulaan</button>
+      <button id="btn-garage2">🔧 Autotalli</button>
+    </div>
+    <p id="res-wait" class="hint"></p>
+  </div>
+</section>
+
+<div id="hud-ui" class="hidden">
+  <button id="btn-pause" aria-label="Tauko">❚❚</button>
+  <div id="pedal-brake" class="pedal brake"><span>JARRU</span></div>
+  <div id="pedal-gas" class="pedal gas"><span>KAASU</span></div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="panel narrow">
+    <h2>Valikko</h2>
+    <p class="hint">Peli jatkuu taustalla muilla pelaajilla.</p>
+    <button id="p-resume" class="big">Jatka</button>
+    <button id="p-quit">Luovuta tämä kierros</button>
+    <button id="p-lobby">Palaa aulaan</button>
+    <button id="p-end">Lopeta kierros kaikilta</button>
+    <button id="p-settings">⚙ Asetukset</button>
+  </div>
+</div>
+
+<div id="settings" class="overlay hidden">
+  <div class="panel settings">
+    <div class="bar"><h2>⚙ Asetukset</h2><button id="set-close" class="big">Valmis</button></div>
+    <div class="setgrid">
+      <div>
+        <h3>Pelaaja</h3>
+        <label>Nimi
+          <span class="row left"><input id="set-name" maxlength="16" autocomplete="off"><button id="btn-rename">Vaihda nimi</button></span>
+        </label>
+        <p class="hint">Rahat, ajoneuvot ja ennätykset siirtyvät uudelle nimelle.</p>
+        <p id="rename-msg" class="msg"></p>
+        <label>Väri</label>
+        <div class="colors small" id="set-colors"></div>
+      </div>
+      <div>
+        <h3>Äänet</h3>
+        <label class="tog"><input type="checkbox" id="opt-music"> Taustamusiikki</label>
+        <input type="range" id="opt-musicVol" min="0" max="100">
+        <label class="tog"><input type="checkbox" id="opt-sfx"> Äänitehosteet (moottori, turbo, kolikot…)</label>
+        <input type="range" id="opt-sfxVol" min="0" max="100">
+        <h3>Peli</h3>
+        <label class="tog"><input type="checkbox" id="opt-vibra"> Värinä kolaroidessa</label>
+        <label class="tog"><input type="checkbox" id="opt-hints"> Näytä ohjeet ruudulla</label>
+        <label>Polkimien koko
+          <select id="opt-pedal"><option value="s">Pieni</option><option value="m">Normaali</option><option value="l">Iso</option></select>
+        </label>
+        <label>Grafiikka
+          <select id="opt-gfx"><option value="high">Tarkka</option><option value="low">Kevyt (vanhemmat puhelimet)</option></select>
+        </label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
