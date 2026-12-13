@@ -372,6 +372,19 @@ function onConnect(ws, local = false) {
           p.freeVeh = m.v; sendProfile(p); broadcast(lobbyState());
         }
         break;
+      case 'sell': { // myynti puoleen ostohintaan; vakioautoa (maasturi) ei voi myydä
+        const pr = p.profile, v = m.v;
+        if (!VEHICLES[v] || v === 'maasturi' || !pr.owned.includes(v)) break;
+        const refund = Math.floor(VEHICLES[v].price / 2);
+        pr.owned = pr.owned.filter(x => x !== v);
+        delete pr.upg[v];
+        if (pr.selected === v) pr.selected = 'maasturi';
+        pr.coins += refund;
+        saveProfiles(); sendProfile(p); broadcast(lobbyState());
+        ws.send({ t: 'feed', text: `Myit ajoneuvon ${VEHICLES[v].name}: +${refund} kolikkoa` });
+        console.log(`$ ${p.name} myi ${v} (+${refund})`);
+        break;
+      }
       case 'buy': {
         const pr = p.profile;
         if (m.kind === 'vehicle' && VEHICLES[m.v] && !pr.owned.includes(m.v)) {

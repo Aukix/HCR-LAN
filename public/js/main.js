@@ -338,6 +338,24 @@ function renderGarage() {
     act.innerHTML = '<button class="big">Valitse tämä</button>';
     act.querySelector('button').onclick = () => send({ t: 'vehicle', v: sel });
   }
+  // myynti (ei vakioautoa): kaksivaiheinen vahvistus
+  if (owned && sel !== 'maasturi') {
+    const refund = Math.floor(v.price / 2), sb = document.createElement('button');
+    sb.className = 'sell';
+    sb.innerHTML = `Myy <i class="coin"></i>${fmt(refund)}`;
+    sb.onclick = () => {
+      if (sb.dataset.confirm) { send({ t: 'sell', v: sel }); S.garageSel = 'maasturi'; return; }
+      sb.dataset.confirm = '1';
+      sb.innerHTML = `Vahvista myynti? +<i class="coin"></i>${fmt(refund)}`;
+      sb.classList.add('confirm');
+      setTimeout(() => { if (sb.isConnected) { delete sb.dataset.confirm; sb.classList.remove('confirm'); sb.innerHTML = `Myy <i class="coin"></i>${fmt(refund)}`; } }, 4000);
+    };
+    act.appendChild(sb);
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.textContent = 'Myydessä saat puolet ostohinnasta. Päivitykset menetetään.';
+    act.appendChild(note);
+  }
   const lv = free ? Object.fromEntries(UPGRADES.map(u => [u.id, MAX_LVL])) : P.upg?.[sel] || {};
   $('#upgrades').innerHTML = UPGRADES.map(u => {
     const l = lv[u.id] || 0, cost = upgradeCost(sel, l);
