@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost,
+  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
 
@@ -36,6 +36,8 @@ function getProfile(name) {
   const p = profiles[key];
   p.wins ||= 0;
   p.trophyRewards ||= [];
+  p.items ||= {};   // lisävarusteet: kulutustavarat (kpl)
+  p.gear ||= [];    // lisävarusteet: pysyvät
   p.owned = p.owned.filter(v => VEHICLES[v]);
   if (!p.owned.includes('maasturi')) p.owned.unshift('maasturi');
   if (!VEHICLES[p.selected] || !p.owned.includes(p.selected)) p.selected = 'maasturi';
@@ -235,7 +237,9 @@ function startRound() {
   for (const id of room.parts) {
     const p = players.get(id);
     Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null });
-    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p) });
+    const r = room.settings.upgrades;
+    const gear = r === 'none' ? [] : r === 'max' ? ACCESSORIES.filter(a => a.kind === 'gear').map(a => a.id) : [...p.profile.gear];
+    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none' });
   }
   broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round });
   broadcast(lobbyState());
@@ -397,6 +401,12 @@ function onConnect(ws, local = false) {
         broadcast(lobbyState());
         break;
       }
+      case 'use': { // kulutustavaran käyttö kesken kierroksen (ilokaasu, kypärä)
+        const it = ACCESSORIES.find(a => a.id === m.item && a.kind === 'item');
+        if (!it || room.phase !== 'running' || !room.parts.includes(p.id) || room.settings.upgrades === 'none') break;
+        if ((p.profile.items[it.id] || 0) > 0) { p.profile.items[it.id]--; saveProfiles(); sendProfile(p); }
+        break;
+      }
       case 'sell': { // myynti puoleen ostohintaan; vakioautoa (maasturi) ei voi myydä
         const pr = p.profile, v = m.v;
         if (!VEHICLES[v] || v === 'maasturi' || !pr.owned.includes(v)) break;
@@ -415,6 +425,11 @@ function onConnect(ws, local = false) {
         if (m.kind === 'vehicle' && VEHICLES[m.v] && !pr.owned.includes(m.v)) {
           const cost = VEHICLES[m.v].price;
           if (pr.coins >= cost) { pr.coins -= cost; pr.owned.push(m.v); pr.selected = m.v; p.freeVeh = null; }
+        } else if (m.kind === 'acc') {
+          const a = ACCESSORIES.find(x => x.id === m.id);
+          if (!a || pr.coins < a.price) { /* ei rahaa */ }
+          else if (a.kind === 'item' && (pr.items[a.id] || 0) < a.max) { pr.coins -= a.price; pr.items[a.id] = (pr.items[a.id] || 0) + 1; }
+          else if (a.kind === 'gear' && !pr.gear.includes(a.id)) { pr.coins -= a.price; pr.gear.push(a.id); }
         } else if (m.kind === 'upg' && VEHICLES[m.v] && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
           const lv = (pr.upg[m.v] ||= {});
           const cur = lv[m.stat] || 0;

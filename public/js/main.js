@@ -2,6 +2,7 @@
 import {
   STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
+  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
 import { Renderer, drawPreview } from './render.js';
@@ -143,6 +144,7 @@ function onMsg(m) {
       break;
     case 'profile':
       S.profile = m.profile;
+      updateNitroBtn();
       if ('admin' in m) S.admin = !!m.admin;
       S.free = m.free || null;
       if (S.screen === 'lobby') renderLobby();
@@ -403,6 +405,17 @@ function renderGarage() {
     return `<div class="urow"><div><b>${u.name}</b><small>${u.desc}</small><div class="pips">${pips}</div></div>${btn}</div>`;
   }).join('');
   for (const b of document.querySelectorAll('#upgrades button')) b.onclick = () => send({ t: 'buy', kind: 'upg', v: sel, stat: b.dataset.u });
+  renderAccessories();
+}
+function renderAccessories() {
+  const P = S.profile, items = P.items || {}, gear = P.gear || [];
+  $('#accessories').innerHTML = ACCESSORIES.map(a => {
+    const have = a.kind === 'item' ? (items[a.id] || 0) : gear.includes(a.id);
+    const status = a.kind === 'item' ? `<span class="cnt">×${have}</span>` : have ? '<span class="max">✔ Omistat</span>' : '';
+    const btn = a.kind === 'gear' && have ? '' : `<button data-acc="${a.id}" ${P.coins < a.price || (a.kind === 'item' && have >= a.max) ? 'disabled' : ''}><i class="coin"></i>${fmt(a.price)}</button>`;
+    return `<div class="urow acc"><div><b>${a.icon} ${a.name}</b> ${status}<small>${a.desc}</small></div>${btn}</div>`;
+  }).join('');
+  for (const b of document.querySelectorAll('#accessories [data-acc]')) b.onclick = () => send({ t: 'buy', kind: 'acc', id: b.dataset.acc });
 }
 $('#btn-back').onclick = () => show('lobby');
 
@@ -470,6 +483,7 @@ addEventListener('keydown', e => {
   if (GAS_KEYS.includes(e.code)) { input.kGas = true; e.preventDefault(); }
   if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
+  if ((e.code === 'KeyN' || e.code === 'Space') && S.screen === 'game') { fireNitro(); e.preventDefault(); }
   if (e.code === 'KeyM') { const on = !(OPT.sfx || OPT.music); OPT.sfx = OPT.music = on; applyOpts(); }
   syncInput();
 });
@@ -586,7 +600,7 @@ function startGame(m, spectate) {
   let car = null, params = null;
   if (!spectate && me) {
     const def = VEHICLES[me.vehicle];
-    params = applyUpgrades(def, me.upg);
+    params = applyGear(applyUpgrades(def, me.upg), me.gear || [], STAGES[st.stage]);
     car = new Car(def, params, T, 0);
   }
   S.game = {
@@ -597,6 +611,7 @@ function startGame(m, spectate) {
     coinsRun: 0, coinsPending: 0, coinSendT: 1, maxX: 0, done: false, endT: 0, endReason: null,
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
     meteors: [], meteorDone: new Set(), craterHits: new Map(),
+    gear: me?.gear || [], itemsOk: !!me?.items, nitroT: 0, reviveX: null,
     best: S.profile?.best?.[st.stage] || 0,
   };
   if (car) { R.cam.x = car.x + 4; R.cam.y = car.y + 1; }
@@ -604,6 +619,7 @@ function startGame(m, spectate) {
   R.particles = [];
   show('game');
   if (!spectate) toast('Valmiina…', '#fff', 1);
+  updateNitroBtn();
 }
 
 function toast(text, col = '#fff', life = 1.8, big = false) {
@@ -637,8 +653,39 @@ function sendState() {
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
 
+// ---------- lisävarusteiden käyttö ----------
+const haveItem = id => !!S.game?.itemsOk && (S.profile?.items?.[id] || 0) > 0;
+function useItem(id) {
+  if (!haveItem(id)) return false;
+  S.profile.items[id]--; // palvelin vähentää myös omasta kirjanpidostaan
+  send({ t: 'use', item: id });
+  updateNitroBtn();
+  return true;
+}
+function fireNitro() {
+  const g = S.game;
+  if (!g || !g.car || g.done || g.car.crashed || g.countdown > 0 || g.respawnT > 0 || g.nitroT > 0) return;
+  if (!useItem('nitro')) return;
+  g.nitroT = NITRO_TIME;
+  snd.noise(0.6, 0.35); vib(60);
+  toast('🔥 ILOKAASU!', '#4fc3f7', 1.0);
+  updateNitroBtn();
+}
+function updateNitroBtn() {
+  const g = S.game, n = S.profile?.items?.nitro || 0;
+  const show = !!(g && g.car && !g.done && g.itemsOk && (n > 0 || g.nitroT > 0));
+  $('#btn-nitro').classList.toggle('hidden', !show);
+  $('#btn-nitro').classList.toggle('on', !!(g && g.nitroT > 0));
+  $('#nitro-n').textContent = `×${n}`;
+}
+$('#btn-nitro').addEventListener('pointerdown', e => { e.preventDefault(); fireNitro(); });
+
 function respawn() {
   const g = S.game, car = g.car;
+  if (g.reviveX != null) { // turvakypärä: jatketaan samasta kohdasta, bensa säilyy
+    car.place(g.reviveX); g.reviveX = null; g.combo = 1; g.airT = 0; g.airRot = 0;
+    return;
+  }
   const cp = Math.max(0, Math.floor((car.x - 5) / 100) * 100);
   car.place(g.T.safeX(cp + 3));
   g.fuel = 1; g.combo = 1; g.airT = 0; g.airRot = 0; g.noFuelT = 0;
@@ -664,6 +711,15 @@ function updateGame(dt) {
   const brake = canDrive && input.brake ? 1 : 0;
   const wasCrashed = car.crashed, wasAir = !car.groundedAny, vyBefore = car.vy;
   const air = canDrive ? (input.gas ? 1 : input.brake ? -1 : 0) : 0;
+  // ilokaasu: työntövoima auton suuntaan
+  if (g.nitroT > 0 && canDrive) {
+    g.nitroT -= dt;
+    const F = car.m * NITRO_ACC, c = Math.cos(car.a), s = Math.sin(car.a);
+    car.ex[0] = c * F; car.ex[1] = s * F;
+    const bx = car.x - c * 1.6, by = car.y - s * 1.6 + 0.1;
+    for (let i = 0; i < 3; i++) R.emit(bx, by, -c * (6 + Math.random() * 4) + (Math.random() - 0.5) * 2, -s * 6 + (Math.random() - 0.5) * 2, ['#4fc3f7', '#e1f5fe', '#ffab40'][i], 0.16, 0.35);
+    if (g.nitroT <= 0) updateNitroBtn();
+  } else { if (g.nitroT > 0 && !canDrive) g.nitroT = 0; car.ex[0] = car.ex[1] = 0; }
   car.step(dt, gas, brake, air);
   if (wasAir && car.groundedAny && vyBefore < -5 && !car.crashed) snd.land(Math.min(1, -vyBefore / 14));
   if (g.lastGas && !gas && g.lastRpm > 0.55) snd.blowoff();
@@ -675,8 +731,10 @@ function updateGame(dt) {
     g.maxX = Math.max(g.maxX, car.x);
     g.P.gen(car.x + 90);
     // keräily
+    const mag = g.gear.includes('magnet');
     for (const c of g.P.coins) {
-      if (c.taken || Math.abs(c.x - car.x) > 3) continue;
+      if (c.taken || Math.abs(c.x - car.x) > (mag ? 6 : 3)) continue;
+      if (mag) { const d = Math.hypot(c.x - car.x, c.y - car.y); if (d < 5.5) { const k = Math.min(1, dt * 9); c.x += (car.x - c.x) * k; c.y += (car.y - c.y) * k; } }
       let hit = Math.hypot(c.x - car.x, c.y - car.y) < 1.4;
       for (const w of car.wh) if (Math.hypot(c.x - w.x, c.y - w.y) < w.r + 0.4) hit = true;
       if (hit) { c.taken = true; addCoins(Math.round(c.v * (g.stage.coinMul || 1))); snd.coin(); }
@@ -748,7 +806,14 @@ function updateGame(dt) {
       for (let i = 0; i < 25; i++) R.emit(car.x + (Math.random() - 0.5) * 2, car.y, (Math.random() - 0.5) * 4, 2 + Math.random() * 4, Math.random() < 0.5 ? '#ff9800' : '#ffeb3b', 0.15, 1);
     }
     // loppuehdot
-    if (car.crashed) {
+    if (car.crashed && g.respawnT <= 0 && !g.lava && haveItem('helmet')) { // turvakypärä pelastaa
+      useItem('helmet');
+      g.reviveX = g.T.safeX(Math.max(2, car.x - 1.5));
+      g.respawnT = 0.9;
+      toast('🪖 Kypärä pelasti!', '#4fc3f7', 1.4, true);
+    }
+    if (car.crashed && g.respawnT > 0 && g.reviveX != null) { /* odotetaan nousua */ }
+    else if (car.crashed) {
       g.combo = 1;
       if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? 'Laavaan!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
       else { g.endT += dt; if (g.endT > 1.4) finishRun('crash'); }

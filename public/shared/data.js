@@ -413,3 +413,24 @@ export const TROPHY_REWARDS = [
 export const MODES = { distance: 'Pisin matka', race: 'Kisa maaliin' };
 export const UPGRADE_RULES = { own: 'Omat päivitykset', none: 'Ei päivityksiä (tasapeli)', max: 'Kaikki täysillä' };
 export const RACE_LENGTHS = [500, 1000, 2000, 3000, 5000];
+
+// ---------- Lisävarusteet (kaikille ajoneuvoille) ----------
+// item = kulutustavara (kpl), gear = pysyvä varuste
+export const ACCESSORIES = [
+  { id: 'nitro', kind: 'item', icon: '🔥', name: 'Ilokaasu', price: 1000, max: 99,
+    desc: '2,5 s lisäpotku eteenpäin. Paina ajossa N₂O-nappia (tietokoneella N tai välilyönti).' },
+  { id: 'helmet', kind: 'item', icon: '🪖', name: 'Turvakypärä', price: 1500, max: 99,
+    desc: 'Pelastaa yhdestä kaatumisesta: auto nousee pystyyn ja ajo jatkuu. Kuluu automaattisesti.' },
+  { id: 'spikes', kind: 'gear', icon: '⚙️', name: 'Piikkirenkaat', price: 6000,
+    desc: 'Pysyvä: +25 % pito, liukkailla kentillä (jää, lumi, muta) +50 %.' },
+  { id: 'tank', kind: 'gear', icon: '⛽', name: 'Lisätankki', price: 5000,
+    desc: 'Pysyvä: bensa riittää 25 % pidempään.' },
+  { id: 'magnet', kind: 'gear', icon: '🧲', name: 'Kolikkomagneetti', price: 8000,
+    desc: 'Pysyvä: vetää lähellä olevat kolikot autoon.' },
+];
+export const NITRO_TIME = 2.5, NITRO_ACC = 9; // s, m/s²
+export function applyGear(params, gear = [], stage) {
+  if (gear.includes('spikes')) params.grip *= stage && stage.grip < 0.95 ? 1.5 : 1.25;
+  if (gear.includes('tank')) params.fuelUse *= 0.8;
+  return params;
+}

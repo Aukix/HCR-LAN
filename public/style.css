@@ -172,3 +172,13 @@ label.tog.spect { margin-top: 8px; font-size: .9em; }
 
 #set-admin { margin-top: 10px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.15); }
 #set-admin [data-q] { font-size: 12px; padding: 4px 8px; }
+
+/* lisävarusteet */
+.acc-h { margin: 12px 0 4px; } .acc-h small { font-weight: 400; opacity: .7; font-size: .75em; }
+.urow.acc .cnt { color: #ffd54f; font-weight: 800; margin-left: 4px; }
+#btn-nitro { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + min(46vh, 220px) + 26px);
+  pointer-events: auto; width: min(24vw, 200px); height: 54px; border-radius: 16px; font-weight: 900; font-size: 17px;
+  background: linear-gradient(#29b6f6, #0277bd); color: #fff; border: 3px solid rgba(255,255,255,.6); touch-action: none; display: flex; align-items: center; justify-content: center; gap: 8px; }
+#btn-nitro small { font-size: 13px; opacity: .9; }
+#btn-nitro.on { background: linear-gradient(#ffb300, #f57c00); transform: scale(.96); }
+body:not(.touch) #btn-nitro { bottom: 20px; width: 150px; height: 46px; }
