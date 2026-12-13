@@ -50,6 +50,20 @@ const MIME = {
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/') url = '/index.html';
+  // Ylläpito (vain palvelinkoneelta): /api/admin/coins?name=Aulis&add=5000
+  if (url === '/api/admin/coins') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const key = String(q.get('name') || '').toLowerCase(), add = Math.trunc(Number(q.get('add')) || 0);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    if (!isLocal(req.socket.remoteAddress)) return res.end(JSON.stringify({ error: 'vain palvelinkoneelta' }));
+    const pr = profiles[key];
+    if (!pr || !add) return res.end(JSON.stringify({ error: 'profiilia ei löydy tai summa puuttuu' }));
+    pr.coins = Math.max(0, pr.coins + add);
+    saveProfiles();
+    for (const pl of players.values()) if (pl.profile === pr) { sendProfile(pl); pl.ws.send({ t: 'feed', text: `🎁 Sait ${add} kolikkoa!` }); }
+    console.log(`* ${pr.name}: ${add > 0 ? '+' : ''}${add} kolikkoa (nyt ${pr.coins})`);
+    return res.end(JSON.stringify({ name: pr.name, coins: pr.coins }));
+  }
   if (url === '/api/version') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
     return res.end(JSON.stringify({ ver: version() }));

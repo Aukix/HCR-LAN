@@ -79,3 +79,11 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
   - `js/world.js` – maasto ja fysiikka
   - `js/render.js` – grafiikka
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka
+
+## Ylläpito: kolikoiden antaminen
+
+Palvelinkoneen selaimessa (toimii vain palvelinkoneelta):
+
+    http://localhost:8080/api/admin/coins?name=Aulis&add=5000
+
+Negatiivinen summa vähentää kolikoita. Pelaaja näkee muutoksen heti.
