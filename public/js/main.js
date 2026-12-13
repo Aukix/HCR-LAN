@@ -44,6 +44,12 @@ function openSettings() {
   for (const k of ['music', 'sfx', 'vibra', 'hints']) $('#opt-' + k).checked = !!OPT[k];
   for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx']) $('#opt-' + k).value = OPT[k];
   renderSetColors();
+  fillSetQR();
+}
+async function fillSetQR() {
+  const list = await joinAddrs();
+  if (list.length) { paintQR($('#set-qr'), list[0], 240); $('#set-qr-url').textContent = list[0].replace(/^http:\/\//, ''); }
+  else { $('#set-qr').width = 0; $('#set-qr-url').textContent = 'Kotiverkon osoitetta ei löytynyt'; }
 }
 function renderSetColors() {
   colorButtons($('#set-colors'), c => {
@@ -377,9 +383,9 @@ $('#p-settings').onclick = openSettings;
 $('#btn-settings').onclick = openSettings;
 
 // ---------- QR-kutsu ----------
-function drawQR(url) {
+function paintQR(cv, url, target = 600) {
   const qr = makeQR(url), quiet = 4, n = qr.size + quiet * 2;
-  const cv = $('#qr-canvas'), px = Math.max(4, Math.floor(600 / n));
+  const px = Math.max(2, Math.floor(target / n));
   cv.width = cv.height = n * px;
   const c = cv.getContext('2d');
   c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
@@ -387,14 +393,21 @@ function drawQR(url) {
   for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) {
     if (qr.get(x, y)) c.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
   }
+}
+function drawQR(url) {
+  paintQR($('#qr-canvas'), url);
   $('#qr-url').textContent = url.replace(/^http:\/\//, '');
   for (const b of document.querySelectorAll('#qr-alts button')) b.classList.toggle('on', b.dataset.url === url);
 }
-async function openQR() {
+async function joinAddrs() {
   let list = [];
   try { list = (await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []; } catch {}
   const here = location.origin;
   if (!/^(localhost|127\.|\[::1\])/.test(location.hostname)) list = [here, ...list.filter(a => a !== here)];
+  return list;
+}
+async function openQR() {
+  const list = await joinAddrs();
   const alts = $('#qr-alts');
   if (!list.length) {
     $('#qr-url').textContent = 'Kotiverkon osoitetta ei löytynyt. Onko kone yhdistetty WLANiin tai verkkokaapeliin?';
@@ -410,6 +423,8 @@ async function openQR() {
 }
 $('#btn-qr').onclick = openQR;
 $('#btn-qr-join').onclick = openQR;
+$('#set-qr').onclick = openQR;
+$('#set-qr-big').onclick = openQR;
 $('#qr-close').onclick = () => $('#qr').classList.add('hidden');
 $('#p-lobby').onclick = () => { togglePause(); S.game = null; show('lobby'); };
 
