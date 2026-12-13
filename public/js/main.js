@@ -500,7 +500,8 @@ function updateGame(dt) {
   const gas = canDrive && input.gas && g.fuel > 0 ? 1 : 0;
   const brake = canDrive && input.brake ? 1 : 0;
   const wasCrashed = car.crashed, wasAir = !car.groundedAny, vyBefore = car.vy;
-  car.step(dt, gas, brake);
+  const air = canDrive ? (input.gas ? 1 : input.brake ? -1 : 0) : 0;
+  car.step(dt, gas, brake, air);
   if (wasAir && car.groundedAny && vyBefore < -5 && !car.crashed) snd.land(Math.min(1, -vyBefore / 14));
   if (g.lastGas && !gas && g.lastRpm > 0.55) snd.blowoff();
   g.lastGas = gas;

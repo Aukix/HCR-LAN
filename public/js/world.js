@@ -283,14 +283,14 @@ export class Car {
     });
   }
   get speed() { return Math.hypot(this.vx, this.vy); }
-  // gas/brake 0..1
-  step(dt, gas, brake) {
+  // gas/brake 0..1, air = ilmaohjaus -1/0/1 (toimii myös tyhjällä tankilla)
+  step(dt, gas, brake, air = gas > 0 ? 1 : brake > 0 ? -1 : 0) {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
-      this.sub(h, gas, brake);
+      this.sub(h, gas, brake, air);
       if (tr) for (const t of this.trailers) t.sub(h, 0, 0);
       g ||= this.grounded; hc ||= this.hullContact;
     }
@@ -318,7 +318,7 @@ export class Car {
     const corr = Math.max(0, depth - 0.005) * 0.35;
     this.x += nx * corr; this.y += ny * corr;
   }
-  sub(h, gas, brake) {
+  sub(h, gas, brake, air = 0) {
     const p = this.p, T = this.T;
     const c = Math.cos(this.a), s = Math.sin(this.a);
     const ux = s, uy = -c, nx = c, ny = s;
@@ -357,10 +357,11 @@ export class Car {
       fx += c * p.thrust * this.m * gas; fy += s * p.thrust * this.m * gas;
     }
     // ilmaohjaus
-    this.airTime = this.grounded ? 0 : (this.airTime || 0) + h;
+    // lyhyt pyörän hipaisu ei nollaa ilma-aikaa (muuten ohjaus katkeilee kuoppaisessa maastossa)
+    this.airTime = this.grounded ? Math.max(0, (this.airTime || 0) - h * 4) : (this.airTime || 0) + h;
     if (!this.grounded && !this.crashed) {
-      const dir = gas > 0 ? 1 : brake > 0 ? -1 : 0;
-      const k = clamp((this.airTime - 0.15) / 0.35, 0, 1); // pehmeä alku
+      const dir = air;
+      const k = clamp((this.airTime - 0.08) / 0.25, 0, 1); // pehmeä alku
       const acc = p.airAcc * (dir > 0 ? 0.7 : 0.55), lim = p.airMax * 0.85;
       if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }

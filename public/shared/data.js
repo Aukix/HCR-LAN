@@ -48,7 +48,7 @@ export const STAGES = {
   },
   kuu: {
     name: 'Kuu', desc: 'Matala painovoima – lennä pitkälle!',
-    gravity: 1.62, grip: 0.9, trend: 0.0,
+    gravity: 3.0, grip: 0.9, trend: 0.0,
     octaves: [
       { wl: 90, a: 7, g: 0.005, max: 30 },
       { wl: 24, a: 2.5, g: 0.003, max: 8, ridge: true },
