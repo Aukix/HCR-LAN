@@ -303,6 +303,9 @@ export class Pickups {
 const SUB_HZ = 600;
 // Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
 export const AIR = { gas: 1.3, brake: 1.2, lim: 1.0, wheel: 0.35, r0: 0.05, r1: 0.12 };
+// Keulimisen hillintä: ground = vääntöreaktion osuus maassa kaasulla, cut = vedon kevennys keulan noustessa,
+// h0/h1 = korkeus (m), jossa kaasun ilmaohjaus alkaa / on täysi – pikkupompuissa nokka ei nouse, isoissa hypyissä voltit ennallaan
+export const WHEELIE = { ground: 0.4, cut: 0.7, h0: 0.5, h1: 1.6, damp: 6 };
 const PERP_W = 230; // jousituksen sivuttaistuen jäykkyys (rad/s)
 const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytkin
 
@@ -335,6 +338,10 @@ export class Car {
       };
     });
     this.tmp = { d: 0, nx: 0, ny: 1 };
+    this.cab = !!def.roof; this.roofed = false;
+    // katolta pyörilleen: riittävä vääntö nostaa auton päänsä yli painovoimasta ja pituudesta riippumatta
+    this.rollAcc = this.cab ? ((def.trailers ? 3 : 2.1) * this.m * this.g * Math.max(...def.hull.map(q => Math.abs(q[0])))) / this.I : 0;
+    this.pull = this.lift = 1; this.calm = 0;
     this.ex = [0, 0, 0]; this.push = [0, 0]; // ex: vaunujen kytkimet, push: ilokaasu
     this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
     this.place(x);
@@ -354,7 +361,7 @@ export class Car {
       w.x = this.x + lx * c - ly * sn; w.y = this.y + lx * sn + ly * c;
       w.vx = w.vy = w.om = 0;
     }
-    this.crashed = false; this.grounded = false; this.hullContact = false;
+    this.crashed = false; this.grounded = false; this.hullContact = false; this.roofed = false;
     if (this.trailers && this.trailers.length) {
       let px = x, back = this.def.hitch;
       this.def.trailers.forEach((td, i) => {
@@ -393,6 +400,7 @@ export class Car {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
+    this.nose(gas > 0 || air > 0);
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
       this.sub(h, gas, brake, air);
@@ -400,6 +408,19 @@ export class Car {
       g ||= this.grounded; hc ||= this.hullContact;
     }
     this.groundedAny = g; this.hullAny = hc;
+    this.roofed = this.cab && (hc || g) && Math.cos(this.a) < 0.3; // katollaan tai pystyssä nokallaan
+  }
+  // Kerran kehyksessä: kuinka paljon keula on ylhäällä maahan nähden ja kuinka korkealla alin pyörä on
+  nose(on) {
+    this.pull = this.lift = 1; this.calm = 0;
+    if (!on || !this.wh.length) return;
+    let f = this.wh[0], r = f, low = Infinity;
+    for (const w of this.wh) { if (w.ax > f.ax) f = w; if (w.ax < r.ax) r = w; low = Math.min(low, w.y - w.r - this.T.height(w.x)); }
+    if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
+    const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
+    this.pull = 1 - WHEELIE.cut * clamp((rel - 0.14) / 0.4, 0, 1);
+    if (rel + this.w * 0.35 > -0.05) this.lift = clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
+    this.calm = rel > 0.05 && this.w > 0 ? (1 - this.lift) * WHEELIE.damp : 0; // keulan nousu vaimenee matalalla
   }
   applyImp(jx, jy, rx, ry) {
     this.vx += jx / this.m; this.vy += jy / this.m;
@@ -448,7 +469,7 @@ export class Car {
       let tw = 0;
       if (w.drive) {
         const omMax = p.maxSpeed / w.r;
-        if (gas > 0) tw = -p.torque * gas * clamp(1 - -w.om / omMax, 0, 1);
+        if (gas > 0) tw = -p.torque * gas * this.pull * clamp(1 - -w.om / omMax, 0, 1);
         else if (brake > 0) tw = p.torque * p.reverse * brake * clamp(1 - w.om / (omMax * 0.45), 0, 1);
       } else if (brake > 0 && w.om < 0) {
         tw = Math.min(p.torque * 0.4, (-w.om * w.I) / h); // jarru vapaasti pyörivään pyörään
@@ -456,7 +477,7 @@ export class Car {
       if (!gas && !brake) tw += -w.om * w.I * 0.8;
       w.tq = tw;
       // ilmassa pyörien jarrutus/kiihdytys kääntää koria vain vähän (muuten jarru on liian herkkä)
-      if (w.drive) tq -= tw * p.reaction * this.gScale * (this.grounded ? 1 : AIR.wheel);
+      if (w.drive) tq -= tw * p.reaction * this.gScale * (this.grounded ? (tw < 0 ? WHEELIE.ground : 1) : AIR.wheel);
     }
     // rakettimoottori
     if (p.thrust && gas > 0 && !this.crashed && this.vx * c + this.vy * s < 45) {
@@ -467,12 +488,14 @@ export class Car {
     this.airTime = this.grounded ? Math.max(0, (this.airTime || 0) - h * 4) : (this.airTime || 0) + h;
     if (!this.grounded && !this.crashed) {
       const dir = air;
-      const k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
-      const acc = p.airAcc * (dir > 0 ? AIR.gas : AIR.brake), lim = p.airMax * AIR.lim;
+      let k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
+      if (dir > 0) k *= this.lift;
+      const roof = this.cab && this.hullContact && c < 0.35;
+      const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake), lim = roof ? 3 : p.airMax * AIR.lim;
       if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
-    this.w *= 1 - 0.12 * h;
+    this.w *= 1 - (0.12 + this.calm) * h;
     this.vx *= 1 - 0.015 * h;
     for (const w of this.wh) {
       w.vx += (w.fx / w.m) * h; w.vy += (w.fy / w.m) * h; w.om += (w.tq / w.I) * h;
@@ -529,6 +552,17 @@ export class Car {
       if (T.hasCeil) {
         const top = this.y + ry + r - T.ceil(this.x + rx);
         if (top > 0) { this.crashed = true; this.bodyContact(rx, ry + r, 0, -1, top, 0.5, 0.2); }
+      }
+    }
+    if (this.cab) for (const [lx, ly, r] of this.def.roof) { // hytti kestää: katto liukuu maata tai kaivoksen kattoa vasten
+      const rx = lx * c - ly * s, ry = lx * s + ly * c;
+      if (c < 0.8) {
+        const d = T.circle(this.x + rx, this.y + ry, r, tmp);
+        if (d > 0) { hcon = true; this.bodyContact(rx - tmp.nx * r, ry - tmp.ny * r, tmp.nx, tmp.ny, d, 0.45, 0.12); }
+      }
+      if (T.hasCeil) {
+        const top = this.y + ry + r - T.ceil(this.x + rx);
+        if (top > 0) { hcon = true; this.bodyContact(rx, ry + r, 0, -1, top, 0.4, 0.15); }
       }
     }
     if (T.hasCeil) {

@@ -146,7 +146,8 @@ export const STAGES = {
 
 // Ajoneuvot. Koordinaatit metreinä, auton massakeskipiste origossa, keula +x-suuntaan, y ylös.
 // wheels: ax/ay = jousituksen kiinnityspiste, r = säde, drive = vetävä, grip = pyöräkohtainen pitokerroin
-// crash: ympyrät [x,y,r], joiden osuminen maahan = kolari. stageGrip: kenttäkohtainen pitobonus.
+// crash: ympyrät [x,y,r], joiden osuminen maahan = kolari (avoin auto: kuljettajan pää).
+// roof: umpihytin katto ympyröinä [x,y,r]: suojaa kuljettajaa, katolleen päätyminen ei ole kolari. stageGrip: kenttäkohtainen pitobonus.
 export const VEHICLES = {
   maasturi: {
     name: 'Maasturi', price: 0, desc: 'Luotettava nelivetoinen perusmaasturi.',
@@ -173,7 +174,7 @@ export const VEHICLES = {
     susLen: 0.3, travel: 0.2, k: 40000, zeta: 0.55,
     torque: 1000, maxSpeed: 14, reverse: 0.8, reaction: 0.55, airAcc: 3.5, airMax: 2.2, grip: 1.25, fuelUse: 0.9,
     hull: [[-1.3, -0.2], [1.5, -0.35], [1.5, 0.4], [0.3, 0.5], [-0.35, 1.45], [-1.3, 1.45]],
-    crash: [[-0.8, 1.5, 0.3]],
+    crash: [], roof: [[-1.15, 1.25, 0.25], [-0.1, 1.25, 0.25]],
   },
   kirppu: {
     name: 'Hiekkakirppu', price: 5000, desc: 'Pitkäjousinen kevyt buggy hyppyihin.',
@@ -200,7 +201,7 @@ export const VEHICLES = {
     susLen: 0.32, travel: 0.22, k: 80000, zeta: 0.55,
     torque: 900, maxSpeed: 18, reverse: 0.7, reaction: 0.4, airAcc: 2.5, airMax: 1.6, grip: 1.0, fuelUse: 1.4,
     hull: [[-2.7, -0.45], [2.7, -0.45], [2.75, 1.4], [2.5, 1.65], [-2.7, 1.65]],
-    crash: [[-1.6, 1.7, 0.3], [0, 1.7, 0.3], [1.6, 1.7, 0.3]],
+    crash: [], roof: [[-2.3, 1.4, 0.28], [-0.8, 1.4, 0.28], [0.8, 1.4, 0.28], [2.2, 1.38, 0.28]],
   },
   ralli: {
     name: 'Ralliauto', price: 12000, desc: 'Nopea ja pitävä nelivetoralliauto.',
@@ -209,7 +210,7 @@ export const VEHICLES = {
     susLen: 0.3, travel: 0.2, k: 30000, zeta: 0.6,
     torque: 360, maxSpeed: 30, reverse: 0.7, reaction: 0.7, airAcc: 5, airMax: 3, grip: 1.12, fuelUse: 1.1,
     hull: [[-1.6, -0.25], [1.65, -0.25], [1.6, 0.15], [0.6, 0.35], [-1.6, 0.4]],
-    crash: [[-0.15, 0.85, 0.3]],
+    crash: [], roof: [[-0.7, 0.57, 0.26], [0.25, 0.55, 0.26]],
   },
   kelkka: {
     name: 'Moottorikelkka', price: 14000, desc: 'Kuningas lumella, kömpelö muualla.',
@@ -232,7 +233,7 @@ export const VEHICLES = {
     susLen: 0.24, travel: 0.13, k: 38000, zeta: 0.6,
     torque: 420, maxSpeed: 37, reverse: 0.7, reaction: 0.6, airAcc: 4.5, airMax: 2.8, grip: 1.15, fuelUse: 1.2,
     hull: [[-1.7, -0.2], [1.75, -0.2], [1.7, 0.05], [0.3, 0.38], [-1.7, 0.3]],
-    crash: [[-0.25, 0.7, 0.28]],
+    crash: [], roof: [[-0.65, 0.37, 0.22], [-0.1, 0.35, 0.22]],
   },
   kuuauto: {
     name: 'Kuuauto', price: 18000, desc: 'Kuusipyöräinen mönkijä kuun pinnalle.',
@@ -251,7 +252,7 @@ export const VEHICLES = {
     susLen: 0.55, travel: 0.42, k: 30000, zeta: 0.45,
     torque: 900, maxSpeed: 23, reverse: 0.7, reaction: 0.75, airAcc: 4.5, airMax: 2.6, grip: 1.0, fuelUse: 1.35,
     hull: [[-1.7, -0.3], [1.7, -0.3], [1.7, 0.35], [1.0, 0.45], [0.8, 1.1], [-0.4, 1.12], [-1.7, 0.45]],
-    crash: [[0.2, 1.15, 0.3]],
+    crash: [], roof: [[-0.25, 0.87, 0.26], [0.6, 0.86, 0.26]],
   },
   panssari: {
     name: 'Panssarivaunu', price: 25000, desc: 'Teloilla kaikkialle. Raskas ja hidas.',
@@ -270,7 +271,7 @@ export const VEHICLES = {
     susLen: 0.32, travel: 0.22, k: 50000, zeta: 0.5,
     torque: 600, maxSpeed: 20, reverse: 0.7, reaction: 0.5, airAcc: 3, airMax: 2, grip: 1.0, fuelUse: 1.1,
     hull: [[-2.1, -0.4], [2.1, -0.4], [2.15, 0.6], [1.6, 1.55], [-2.1, 1.55]],
-    crash: [[-1.0, 1.6, 0.3], [0.7, 1.6, 0.3]],
+    crash: [], roof: [[-1.7, 1.27, 0.28], [-0.2, 1.27, 0.28], [1.3, 1.22, 0.28]],
   },
   chopper: {
     name: 'Chopper', price: 9500, desc: 'Pitkä ja matala moottoripyörä tyylillä.',
@@ -282,7 +283,7 @@ export const VEHICLES = {
     crash: [[-0.35, 1.12, 0.22]],
   },
   hotrod: {
-    name: 'Hot rod', price: 11000, desc: 'Takavetoinen hot rod. Nostaa keulaa helposti!',
+    name: 'Hot rod', price: 11000, desc: 'Takavetoinen hot rod. Paljon vääntöä!',
     mass: 260, w: 3.2, h: 1.0, wheelMass: 22,
     wheels: [{ ax: -1.15, ay: -0.18, r: 0.5, drive: true }, { ax: 1.2, ay: -0.3, r: 0.36, drive: false }],
     susLen: 0.3, travel: 0.2, k: 24000, zeta: 0.5,
@@ -297,7 +298,7 @@ export const VEHICLES = {
     susLen: 0.3, travel: 0.18, k: 32000, zeta: 0.55,
     torque: 520, maxSpeed: 32, reverse: 0.7, reaction: 0.7, airAcc: 4.5, airMax: 2.8, grip: 1.05, fuelUse: 1.1,
     hull: [[-1.8, -0.3], [1.85, -0.3], [1.85, 0.15], [0.85, 0.32], [0.45, 0.85], [-0.9, 0.85], [-1.5, 0.4], [-1.8, 0.35]],
-    crash: [[-0.2, 0.9, 0.3]],
+    crash: [], roof: [[-0.65, 0.6, 0.26], [0.25, 0.59, 0.26]],
   },
   paloauto: {
     name: 'Paloauto', price: 13000, desc: 'Pitkä ja raskas – tikkaat mukana.',
@@ -306,7 +307,7 @@ export const VEHICLES = {
     susLen: 0.32, travel: 0.22, k: 85000, zeta: 0.55,
     torque: 1000, maxSpeed: 19, reverse: 0.7, reaction: 0.4, airAcc: 2.3, airMax: 1.5, grip: 1.0, fuelUse: 1.4,
     hull: [[-2.8, -0.45], [2.8, -0.45], [2.85, 0.9], [2.2, 1.6], [1.0, 1.6], [1.0, 1.0], [-2.8, 1.0]],
-    crash: [[1.6, 1.65, 0.3], [-1.0, 1.4, 0.3]],
+    crash: [], roof: [[1.3, 1.35, 0.28], [2.0, 1.34, 0.28], [-0.7, 1.1, 0.26], [-2.4, 1.1, 0.26]],
   },
   formula: {
     name: 'Formula', price: 22000, desc: 'Kaikkein nopein – mutta maavara on olematon.',
@@ -324,7 +325,7 @@ export const VEHICLES = {
     susLen: 0.35, travel: 0.25, k: 110000, zeta: 0.55,
     torque: 1500, maxSpeed: 22, reverse: 0.7, reaction: 0.35, airAcc: 2, airMax: 1.3, grip: 1.05, fuelUse: 1.6,
     hull: [[-2.1, -0.5], [2.1, -0.5], [2.15, 0.7], [1.9, 1.9], [0.2, 1.95], [0.2, 0.4], [-2.1, 0.4]],
-    crash: [[1.0, 2.0, 0.3]],
+    crash: [], roof: [[0.55, 1.67, 0.3], [1.6, 1.62, 0.3]],
   },
   raketti: {
     name: 'Rakettiauto', price: 30000, desc: 'Rakettimoottori työntää eteenpäin kaasulla. Vie bensaa!',
@@ -342,7 +343,7 @@ export const VEHICLES = {
     susLen: 0.25, travel: 0.15, k: 30000, zeta: 0.55,
     torque: 560, maxSpeed: 20, reverse: 0.7, reaction: 0.55, airAcc: 3.5, airMax: 2.2, grip: 1.05, fuelUse: 1.2,
     hull: [[-1.35, -0.32], [1.45, -0.32], [1.45, 0.35], [-1.35, 0.4], [-1.4, 1.5], [-0.25, 1.5], [1.05, 1.55]],
-    crash: [[-0.82, 1.5, 0.28]],
+    crash: [], roof: [[-1.2, 1.26, 0.28], [-0.45, 1.26, 0.28], [1.0, 1.32, 0.2]],
     hitch: [-1.5, -0.18],
     trailers: [{
         mass: 110, w: 2.1, h: 1.0, wheelMass: 14,
@@ -409,6 +410,10 @@ export const TROPHY_REWARDS = [
   { wins: 50, coins: 30000 },
   { wins: 100, coins: 60000 },
 ];
+
+// Aloitusraha: uusi pelaaja saa heti, vanha kerran seuraavalla liittymisellä
+export const START_COINS = 1000;
+export const ROOF_TIME = 6; // s, jonka hytillinen auto saa olla katollaan ennen kuin se lasketaan kaatuneeksi
 
 export const MODES = { distance: 'Pisin matka', race: 'Kisa maaliin' };
 // Ajotila: 3D = tiellä on leveys ja mutkat, ohjataan itse; 2D = perinteinen sivukuva

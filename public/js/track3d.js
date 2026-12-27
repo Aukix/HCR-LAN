@@ -15,6 +15,7 @@ export class Terrain3 extends Terrain {
     // huono pito tai kevyt painovoima → loivemmat mutkat
     this.curveL = clamp(9.81 / (st.grip * st.gravity), 1, 2.4) * (st.road ? 1.5 : st.coaster ? 1.25 : 1);
     this.px = [0]; this.pz = [0]; this.pth = [this.theta(this.x0)];
+    this.pc0 = [Math.cos(this.pth[0])]; this.ps0 = [Math.sin(this.pth[0])];
     this.pc = new Map();
   }
   // ---------- mutkat ----------
@@ -27,15 +28,17 @@ export class Terrain3 extends Terrain {
     const { px, pz, pth } = this;
     while (px.length <= i) {
       const n = px.length, t = this.theta(this.x0 + n * DS), m = (t + pth[n - 1]) / 2;
-      px.push(px[n - 1] + Math.cos(m) * DS); pz.push(pz[n - 1] + Math.sin(m) * DS); pth.push(t);
+      px.push(px[n - 1] + Math.cos(m) * DS); pz.push(pz[n - 1] + Math.sin(m) * DS); pth.push(t); this.pc0.push(Math.cos(t)); this.ps0.push(Math.sin(t));
     }
   }
   // Keskilinjan sijainti ja suunta: {x, z, th}
   pose(s, out = {}) {
     const f = Math.max(0, (s - this.x0) / DS), i = Math.floor(f), t = f - i;
     this.grow(i + 1);
-    out.x = this.px[i] + (this.px[i + 1] - this.px[i]) * t;
-    out.z = this.pz[i] + (this.pz[i + 1] - this.pz[i]) * t;
+    // Hermite-käyrä suunnan mukaan: ei kulmia pisteiden kohdalla
+    const t2 = t * t, t3 = t2 * t, a = 2 * t3 - 3 * t2 + 1, b = t3 - 2 * t2 + t, c = 3 * t2 - 2 * t3, d = t3 - t2;
+    out.x = this.px[i] * a + this.pc0[i] * DS * b + this.px[i + 1] * c + this.pc0[i + 1] * DS * d;
+    out.z = this.pz[i] * a + this.ps0[i] * DS * b + this.pz[i + 1] * c + this.ps0[i + 1] * DS * d;
     out.th = this.pth[i] + (this.pth[i + 1] - this.pth[i]) * t;
     return out;
   }
@@ -207,13 +210,14 @@ export function initLateral(car, dims, z = 0) {
   resetLateral(car, z);
 }
 export function resetLateral(car, z = 0) {
-  car.z = z; car.vz = 0; car.psi = 0; car.roll = 0; car.st = 0; car.latA = 0; car.skid = 0; car.wallHit = 0; car.loose = 0;
+  car.z = z; car.vz = 0; car.psi = 0; car.yr = 0; car.roll = 0; car.st = 0; car.latA = 0; car.skid = 0; car.wallHit = 0; car.loose = 0;
   for (const t of car.trailers) { t.z = z; t.tw = car.tw; }
 }
 function scaleSpeed(car, f) {
   for (const b of [car, ...car.trailers]) { b.vx *= f; for (const w of b.wh) { w.vx *= f; w.om *= f; } }
 }
 // steer: -1 (vasen) … 1 (oikea). assist 0…1: kuinka paljon ohjausapu seuraa tietä puolestasi.
+const STEER = { wheel: 9, body: 11 }; // vasteen nopeus (1/s): isompi = terävämpi
 export function stepLateral(car, dt, steer, assist) {
   const T = car.T, n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n, W = T.wall - car.hw;
   car.wallHit = 0;
@@ -221,8 +225,7 @@ export function stepLateral(car, dt, steer, assist) {
   let skid = 0;
   for (let i = 0; i < n; i++) {
     const v = car.vx, sp = Math.abs(v), k = T.curv(car.x), air = (car.airTime || 0) > 0.06;
-    const rate = steer * car.st >= 0 && Math.abs(steer) > Math.abs(car.st) ? 4.5 : 8;
-    car.st += clamp(steer - car.st, -rate * h, rate * h);
+    car.st += (steer - car.st) * (1 - Math.exp(-h * STEER.wheel)); // ratti kääntyy ja palautuu liukuen
     let acc = 0;
     if (car.crashed) { car.vz *= 1 - 2 * h; }
     else if (!air) {
@@ -231,7 +234,8 @@ export function stepLateral(car, dt, steer, assist) {
       let r = car.st * rmax * (v < 0 ? -1 : 1);
       r += assist * k * v - assist * 2.6 * car.psi * (1 - Math.min(1, Math.abs(car.st) * 1.5)) * Math.min(1, sp / 4);
       r = clamp(r, -1.35 * rmax, 1.35 * rmax);
-      car.psi += (r - k * v) * h;
+      car.yr += (r - car.yr) * (1 - Math.exp(-h * STEER.body)); // korilla on hitautta: kääntyminen alkaa ja loppuu pehmeästi
+      car.psi += (car.yr - k * v) * h;
       const want = v * Math.tan(car.psi) + (assist * k * v * v) / 9, slip = car.vz - want;
       const hold = car.loose > 0 ? 0.3 : 1;
       acc = clamp(-slip * 9 * hold, -grip * hold, grip * hold);
@@ -239,7 +243,8 @@ export function stepLateral(car, dt, steer, assist) {
       const sl = Math.abs(slip) - 1.2;
       if (sl > 0) { skid = Math.max(skid, Math.min(1, sl / 4)); scaleSpeed(car, 1 - Math.min(0.5, sl * 0.07) * h); }
     } else { // ilmassa auto jatkaa suoraan, vaikka tie kääntyy; pieni ohjausvara
-      car.psi += (-k * v * (1 - 0.5 * assist) + car.st * 0.35) * h;
+      car.yr += (car.st * 0.35 - car.yr) * Math.min(1, h * 5);
+      car.psi += (-k * v * (1 - 0.5 * assist) + car.yr) * h;
       car.vz += (-k * v * v * (1 - 0.6 * assist) + car.st * 4) * h;
     }
     car.latA += (acc - car.latA) * Math.min(1, h * 8);
@@ -281,6 +286,7 @@ export function carBox(vid, def, dims) { // törmäyslaatikko: puolipituus, kesk
   if (b) return b;
   let x0 = Infinity, x1 = -Infinity, top = 0, bot = Infinity;
   for (const [x, y] of def.hull) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); top = Math.max(top, y); }
+  for (const [, y, r] of def.roof || []) top = Math.max(top, y + r);
   for (const w of def.wheels) { x0 = Math.min(x0, w.ax - w.r); x1 = Math.max(x1, w.ax + w.r); bot = Math.min(bot, w.ay - def.susLen - w.r); }
   let px = 0, back = def.hitch;
   for (const t of def.trailers || []) { px += back[0] - t.hitchFront[0]; x0 = Math.min(x0, px - t.w / 2); back = t.hitchBack; }
@@ -288,6 +294,8 @@ export function carBox(vid, def, dims) { // törmäyslaatikko: puolipituus, kesk
   boxes.set(vid, b);
   return b;
 }
+// Osuma kääntää keulaa: annetaan kääntymisnopeutena, joten auto pyörähtää eikä hypähdä uuteen kulmaan
+export const nudge = (car, angle) => { car.yr += angle * STEER.body; };
 export function addSpeed(car, dx, dz) {
   for (const b of [car, ...car.trailers]) { b.vx += dx; for (const w of b.wh) { w.vx += dx; w.om -= dx / w.r; } }
   car.vz += dz;
@@ -312,7 +320,7 @@ export function contact(car, A, o, B, mem, dt) {
     const J = Math.min(16, close * (lon ? 1.3 : 1.6) + (lon ? 0 : 0.8)), me = J * share, you = J * (1 - share);
     const rx = Math.max(-1, Math.min(1, -dx / Math.max(A.hl, B.hl))), rz = Math.max(-1, Math.min(1, -dz / A.hw)); // toisen paikka minuun nähden
     addSpeed(car, lon ? s * me : 0, lon ? 0 : s * me);
-    car.psi += lon ? -0.02 * s * me * rz : 0.05 * s * me * rx;
+    nudge(car, lon ? -0.02 * s * me * rz : 0.05 * s * me * rx);
     hit = { v: J, vx: lon ? -s * you : 0, vz: lon ? 0 : -s * you, psi: lon ? -0.02 * s * you * rz : 0.05 * s * you * rx, z: (car.z + o.z) / 2, x: car.x - dx / 2 };
   }
   // kosketuksen ajan pehmeä työntö erilleen

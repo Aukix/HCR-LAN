@@ -78,6 +78,10 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa kaasu kallistaa taaksepäin ja jarru eteenpäin.
+- **Umpihytti suojaa** 🛡: linja-autossa, retkeilyautossa, ralli-, poliisi-, palo- ja urheiluautossa, monsteriautossa, rekassa,
+  traktorissa ja höyryjunassa katolleen päätyminen ei ole kolari. Käännä auto pyörilleen kaasulla tai jarrulla 6 sekunnissa.
+  Avoimissa ajoneuvoissa pää on yhä suojattava.
+- **Aloitusraha**: jokainen pelaaja saa 1 000 kolikkoa.
 - **Volttikerroin**: jokainen voltti antaa 25 kolikkoa × kerroin, ja kerroin nousee voltti
   voltilta (enintään x6). Kerroin säilyy, jos teet seuraavan voltin 4,5 s:n kuluessa
   laskeutumisesta. Kuussa MX-pyörällä kerroin nousee helposti!

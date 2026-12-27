@@ -2,10 +2,10 @@
 import {
   STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
-  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear,
+  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
-import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, advance } from './track3d.js';
+import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, nudge, advance } from './track3d.js';
 import { Renderer, drawPreview, drawVehicle } from './render.js';
 import { restPose } from './art.js';
 import { View3D } from './view3d.js';
@@ -416,7 +416,7 @@ function renderGarage() {
   }
   const v = VEHICLES[sel], owned = P.owned.includes(sel);
   $('#g-name').textContent = v.name;
-  $('#g-desc').textContent = v.desc;
+  $('#g-desc').textContent = v.desc + (v.roof ? ' 🛡 Umpihytti: katolleen päätyminen ei ole kolari.' : '');
   requestAnimationFrame(() => drawPreview($('#g-car'), sel, col));
   const act = $('#g-action');
   if (sel === using) {
@@ -505,7 +505,7 @@ $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 const input = { gas: false, brake: false, steer: 0, kGas: false, kBrake: false, tGas: false, tBrake: false, kLeft: false, kRight: false, tSteer: 0 };
 function syncInput() {
   input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake;
-  input.steer = Math.max(-1, Math.min(1, (input.kRight ? 1 : 0) - (input.kLeft ? 1 : 0) + input.tSteer));
+  input.steer = Math.max(-1, Math.min(1, (input.kRight ? 1 : 0) - (input.kLeft ? 1 : 0) + Math.sign(input.tSteer) * Math.abs(input.tSteer) ** 1.35)); // kosketus: keskellä tarkempi
 }
 const NOFUEL_TIME = 10; // sekuntia aikaa löytää kanisteri bensan loputtua
 const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['ArrowLeft', 'KeyA', 'ArrowDown', 'KeyS'];
@@ -810,7 +810,7 @@ function finishRun(reason) {
   flushCoins();
   send({ t: 'done', dist: g.maxX, reason, r: g.round });
   sendState();
-  const txt = { crash: g.lava ? 'Paloit laavaan!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Kierros päättyi' }[reason];
+  const txt = { crash: g.lava ? 'Paloit laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Kierros päättyi' }[reason];
   toast(txt, reason === 'finish' || reason === 'last' ? '#ffd54f' : '#ff7043', 3, true);
   if (reason === 'crash') snd.crash();
 }
@@ -857,6 +857,7 @@ $('#btn-nitro').addEventListener('pointerdown', e => { e.preventDefault(); fireN
 
 function respawn() {
   const g = S.game, car = g.car;
+  g.roofT = 0; g.stuck = false;
   if (g.reviveX != null) { // turvakypärä: jatketaan samasta kohdasta, bensa säilyy
     car.place(g.reviveX); g.reviveX = null; if (g.t3) { resetLateral(car, car.z * 0.6); g.pairs.clear(); g.safeT = 1.6; V3.cut(); } g.combo = 1; g.airT = 0; g.airRot = 0;
     return;
@@ -891,7 +892,7 @@ function gotBump(m) { // toinen osui minuun: sama isku, ellei oma laite jo huoma
   if (!mem) g.pairs.set(m.from, (mem = {}));
   if (mem.cool > 0) return;
   mem.cool = 0.3;
-  addSpeed(g.car, m.vx, m.vz); g.car.psi += m.psi;
+  addSpeed(g.car, m.vx, m.vz); nudge(g.car, m.psi);
   bumpFx(g, Math.abs(m.vx) + Math.abs(m.vz), g.car.x - Math.sign(m.vx) * 1.2, g.car.z - Math.sign(m.vz) * 0.9, g.car.vx);
 }
 
@@ -989,8 +990,15 @@ function updateGame(dt, ghosts = []) {
       }
       g.meteors = g.meteors.filter(m => m.t < m.T + 0.1);
     }
+    // katollaan (vain umpihytti): aikaa kääntää auto takaisin pyörilleen
+    if (car.roofed && !car.crashed) {
+      if (!(g.roofT > 0)) { snd.bump(0.8); vib(60); V3.bump(0.5); g.combo = 1; }
+      g.roofT = (g.roofT || 0) + dt;
+      g.airT = g.airRot = 0; // katon kautta pyöriminen ei ole voltti
+      if (g.roofT > ROOF_TIME) { car.crashed = true; g.stuck = true; snd.crash(); }
+    } else g.roofT = Math.max(0, (g.roofT || 0) - dt * 2);
     // ilmalennot, voltit ja kerroin
-    if (!car.groundedAny && !car.crashed) {
+    if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
     } else {
       if (g.airT > 0.3 && !car.crashed) {
@@ -1031,7 +1039,7 @@ function updateGame(dt, ghosts = []) {
     if (car.crashed && g.respawnT > 0 && g.reviveX != null) { /* odotetaan nousua */ }
     else if (car.crashed) {
       g.combo = 1;
-      if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? 'Laavaan!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
+      if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? 'Laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
       else { g.endT += dt; if (g.endT > 1.4) finishRun('crash'); }
     } else if (g.fuel <= 0) {
       // bensa loppui: auto rullaa niin kauan kuin liikkuu – kanisterin osuminen pelastaa
@@ -1169,6 +1177,11 @@ function hud(g, ghosts) {
       const left = Math.max(0, NOFUEL_TIME - g.noFuelT), pulse = 1 + 0.12 * Math.max(0, Math.sin(g.time * 10));
       txt(`⛽ ${Math.ceil(left)}`, W / 2, H * 0.42, 46 * pulse, left < 4 ? '#ff1744' : '#ffb300', 'center');
       txt('Ehdi bensakanisterille!', W / 2, H * 0.42 + 34 * sc, 15, '#fff', 'center');
+    }
+    if (g.car.roofed && g.roofT > 0.4 && !g.done && !g.car.crashed && g.respawnT <= 0) {
+      const left = Math.max(0, ROOF_TIME - g.roofT);
+      txt(`🙃 ${Math.ceil(left)}`, W / 2, H * 0.36, 40, left < 2.5 ? '#ff5252' : '#ffb300', 'center');
+      txt('Hytti kesti! Kaasu tai jarru kääntää auton pyörilleen', W / 2, H * 0.36 + 32 * sc, 15, '#fff', 'center');
     }
     // kolikot
     coin(fx + 9 * sc, fy + fh + 30 * sc, 9 * sc);

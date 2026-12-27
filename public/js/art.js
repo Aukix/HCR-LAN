@@ -811,6 +811,7 @@ export function drawPreview(canvas, vid, col) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   const pose = restPose(vid);
   for (const [x, y] of def.hull) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+  for (const [, y, r] of def.roof || []) maxY = Math.max(maxY, y + r + 0.34);
   for (const [x, y, r] of def.crash) { maxY = Math.max(maxY, y + r); minX = Math.min(minX, x - r); maxX = Math.max(maxX, x + r); }
   pose.wheels.forEach((w, i) => { const r = def.wheels[i].r; minX = Math.min(minX, w.x - r); maxX = Math.max(maxX, w.x + r); minY = Math.min(minY, w.y - r); });
   if (pose.trailers) for (const t of pose.trailers) minX = Math.min(minX, t.x - 1.2);

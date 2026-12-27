@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES,
+  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES, START_COINS,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
 import { getCert } from './cert.js';
@@ -44,8 +44,9 @@ function saveProfiles() { saveTimer ||= setTimeout(writeProfiles, 300); }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (saveTimer) writeProfiles(); process.exit(0); });
 function getProfile(name) {
   const key = name.toLowerCase();
-  if (!profiles[key]) profiles[key] = { name, coins: 0, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, color: null };
+  if (!profiles[key]) profiles[key] = { name, coins: START_COINS, startGift: true, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, color: null };
   const p = profiles[key];
+  if (!p.startGift) { p.startGift = 'uusi'; p.coins += START_COINS; } // ennen aloitusrahaa luodut profiilit saavat sen kerran
   p.wins ||= 0;
   p.trophyRewards ||= [];
   p.best3d ||= {};  // 3D-tilan ennätykset erikseen (rata on eri kuin sivukuvassa)
@@ -407,6 +408,7 @@ function onConnect(ws, local = false) {
           parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q) })),
         });
       }
+      if (p.profile.startGift === 'uusi') { p.profile.startGift = true; ws.send({ t: 'feed', text: `🎁 Aloitusraha: +${START_COINS} kolikkoa!` }); }
       feed(`${name} liittyi peliin`);
       broadcast(lobbyState());
       return;
