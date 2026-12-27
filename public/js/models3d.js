@@ -11,6 +11,7 @@ const lamps = (g, x, y, z, r = 0.09) => { for (const s of [-1, 1]) { g.cyl('x', 
 const tails = (g, x, y, z, w = 0.16, h = 0.1) => { for (const s of [-1, 1]) g.box(x - 0.03, x + 0.03, y - h / 2, y + h / 2, s * z - w / 2, s * z + w / 2, RED, EMIT); };
 const both = fn => { fn(-1); fn(1); };
 
+let MAIN = null; // tuunattu pääväri autoihin, joiden kori ei ole pelaajan värinen (poliisi- ja paloauto)
 // Kuljettaja: head = pään keskipiste [x,y], hip, hand; z = sivupaikka
 function driver(g, { hip, head, hand, knee, foot, z = 0, col, r = 0.21, type = 'full', suit = '#2c3e50', reach = 0.22 }) {
   const sh = [hip[0] + (head[0] - hip[0]) * 0.8, head[1] - r * 1.05];
@@ -201,15 +202,15 @@ export const M3 = {
     for (let i = -1.5; i < 2; i++) g.cyl('x', 1.6, 0.24, i * 0.26, 0.1, 0.06, LAMP, 8, 0.1, { mt: EMIT });
     lamps(g, 1.7, 0.08, 0.62, 0.09); tails(g, -1.67, 0.2, 0.62, 0.3, 0.12); g.box(1.66, 1.76, -0.26, -0.08, -0.84, 0.84, DARK);
   } },
-  poliisi: { hw: 0.98, tw: 0.8, ww: 0.24, wheel: 'std', rim: '#cfd3d8', eye: [-0.1, 0.7, -0.25], build(g, h, c) {
-    g.ext([[-1.82, -0.3], [1.86, -0.3], [1.9, 0.12], [0.88, 0.32], [-1.48, 0.4], [-1.82, 0.36]], 0.9, '#f2f2f2');
+  poliisi: { main: '#f2f2f2', hw: 0.98, tw: 0.8, ww: 0.24, wheel: 'std', rim: '#cfd3d8', eye: [-0.1, 0.7, -0.25], build(g, h, c) {
+    g.ext([[-1.82, -0.3], [1.86, -0.3], [1.9, 0.12], [0.88, 0.32], [-1.48, 0.4], [-1.82, 0.36]], 0.9, MAIN || '#f2f2f2');
     g.box(-0.95, 1.0, -0.28, 0.33, -0.91, 0.91, '#1f1f1f'); g.box(-1.84, 1.9, 0.03, 0.13, -0.92, 0.92, c);
-    cabin(g, h, [[0.88, 0.32], [0.48, 0.85], [-0.9, 0.86], [-1.45, 0.4]], 0.82, '#f2f2f2');
+    cabin(g, h, [[0.88, 0.32], [0.48, 0.85], [-0.9, 0.86], [-1.45, 0.4]], 0.82, MAIN || '#f2f2f2');
     h.box(-0.4, -0.02, 0.9, 0.95, -0.62, 0.62, '#333333'); h.box(-0.36, -0.06, 0.94, 1.07, -0.6, -0.06, '#ff1744', EMIT); h.box(-0.36, -0.06, 0.94, 1.07, 0.06, 0.6, '#2979ff', EMIT);
     lamps(g, 1.88, 0.02, 0.66, 0.1); tails(g, -1.83, 0.22, 0.64, 0.3, 0.12); g.box(1.8, 1.97, -0.33, -0.12, -0.9, 0.9, '#444444'); g.box(-1.94, -1.8, -0.33, -0.12, -0.9, 0.9, '#444444');
   } },
-  paloauto: { hw: 1.25, tw: 1.02, ww: 0.32, wheel: 'truck', rim: '#dddddd', eye: [1.75, 1.18, -0.3], build(g, h, c) {
-    const red = '#d32f2f';
+  paloauto: { main: '#d32f2f', hw: 1.25, tw: 1.02, ww: 0.32, wheel: 'truck', rim: '#dddddd', eye: [1.75, 1.18, -0.3], build(g, h, c) {
+    const red = MAIN || '#d32f2f';
     g.box(-2.85, 1.0, -0.45, 1.0, -1.15, 1.15, red); g.box(-2.87, 2.84, 0.2, 0.34, -1.17, 1.17, c);
     both(s => { for (let i = 0; i < 4; i++) g.box(-2.7 + i * 0.85, -1.95 + i * 0.85, 0.42, 0.9, s * 1.15 - 0.02, s * 1.15 + 0.02, '#b7bcc2'); });
     g.ext([[1.0, -0.45], [2.8, -0.45], [2.86, 0.72], [1.0, 0.72]], 1.15, red);
@@ -323,9 +324,11 @@ export function wagonGeo(col, i) {
   g.tube([[1.0, -0.2, 0], [1.45, -0.2, 0]], 0.05, '#444444'); tails(g, -1.04, 0.2, 0.45);
   return g;
 }
-export function vehicleGeo(vid, col) {
+export function vehicleGeo(vid, col, main = null) {
   const g = new Geo(), h = new Geo();
+  MAIN = main;
   dims(vid).build(g, h, col, VEHICLES[vid] || VEHICLES.maasturi);
+  MAIN = null;
   return { body: g, hide: h };
 }
 // Ohjaustanko (moottoripyörät, mönkijä, kelkka) ja ratti

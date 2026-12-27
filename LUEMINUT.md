@@ -90,6 +90,9 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   mukaan. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle. Kolmannen epäonnistumisen jälkeen este ohitetaan.
+- **🎨 Tuunaus** (Autotalli → Tuunaus): maalit, kuviot, hatut, tuuttaukset, moottoriäänet ja vanat kolikoilla. Kaikkea voi
+  kokeilla ennen ostamista. Koskee kaikkia omia ajoneuvoja, näkyy muillekin eikä vaikuta ajo-ominaisuuksiin.
+  Tuuttaa 📯-napista tai H-näppäimellä.
 - **🎁 Esineet radalla** (isäntä valitsee aulassa, oletuksena pois): aja ?-laatikkoon ja käytä esine pyöreästä napista
   (tietokoneella E). 🚀 turbo, 🛡️ kilpi (suojaa kaikelta 10 s), 🛢️ öljyläikkä taakse, ❄️ lumipallo edellä ajavaan,
   💰 kolikkopussi ja ⛽ kanisteri. Perässä ajava saa todennäköisemmin turbon tai lumipallon, johtaja kilven tai öljyä.
@@ -162,6 +165,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
   - `js/chunk3d.js` – 3D-radan maasto ja maisema (kenttien 3D-värit: taulukko `S3`), `js/chunkworker.js` rakentaa sen taustasäikeessä
   - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
   - `js/gl3.js` – pieni WebGL-moottori
+  - `shared/tune.js`, `js/paint3d.js`, `js/paint2d.js` – tuunaukset
   - `js/weather.js` – sateen, lumen ja sumun piirto
   - `js/itemplay.js`, `js/items.js`, `shared/items.js` – esineet radalla; `shared/cup.js` – cup ja joukkueet
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka

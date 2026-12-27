@@ -5,6 +5,8 @@ import { ChunkBuilder, S3, CH } from './chunk3d.js';
 import { hash32, smooth01, clamp } from './world.js';
 import { VEHICLES, WEATHER } from '../shared/data.js';
 import { drops3 } from './weather.js';
+import { repaint, hatGeo } from './paint3d.js';
+import { lookKey } from '../shared/tune.js';
 
 const SUN = (() => { const v = [-0.52, 0.72, -0.46], l = Math.hypot(...v); return v.map(q => q / l); })();
 const TAU = Math.PI * 2, PP = {}; // PP: P():n työtila
@@ -64,7 +66,7 @@ export class View3D {
   }
   clear() { for (const c of this.chunks.values()) this.freeChunk(c); this.chunks.clear(); this.T = null; }
   // Osallistujien mallit valmiiksi lähtölaskennan aikana
-  prepare(list) { if (this.ok && !this.lost) for (const p of list) this.carMesh(p.vid, p.col); }
+  prepare(list) { if (this.ok && !this.lost) for (const p of list) this.carMesh(p.vid, p.col, p.look); }
   toggle() { this.mode = this.mode === 'chase' ? 'fp' : 'chase'; return this.mode; }
   cut() { this.cam.snap = true; this.particles = []; this.shake = 0; } // kamera suoraan paikalleen (uusi kierros)
   bump(v) { this.shake = Math.min(1, Math.max(this.shake, v)); }
@@ -237,16 +239,24 @@ export class View3D {
   }
 
   // ---------- ajoneuvot ----------
-  carMesh(vid, col) {
-    const key = vid + col;
+  carMesh(vid, col, look) {
+    const lk = lookKey(look), key = vid + col + lk;
     if (this.cars.has(key)) return this.cars.get(key);
-    const E = this.E, d = dims(vid), g = vehicleGeo(vid, col), def = VEHICLES[vid], wm = new Map();
+    const E = this.E, d = dims(vid), fix = lk && d.main, g = vehicleGeo(vid, lk && !fix ? '#000000' : col, fix ? '#000000' : null), def = VEHICLES[vid], wm = new Map();
+    let far0 = null;
+    if (lk) { // sama malli mustana ja valkoisena → tiedetään, mitkä pinnat ovat maalia
+      const w = vehicleGeo(vid, fix ? col : '#ffffff', fix ? '#ffffff' : null), c = fix || col;
+      if (look.pattern !== 'none') far0 = repaint(g.body, w.body, look, c, vid, false);
+      g.body = repaint(g.body, w.body, look, c, vid, true); g.hide = repaint(g.hide, w.hide, look, c, vid, false);
+      hatGeo(def.crash.length ? g.hide : g.body, look.hat, def);
+    }
+    const wagon = i => (lk ? repaint(wagonGeo('#000000', i), wagonGeo('#ffffff', i), look, col, vid, false) : wagonGeo(col, i));
     const wheel = (r, w) => { const q = r + '/' + w; if (!wm.has(q)) wm.set(q, E.mesh(wheelGeo(d.wheel, r, w, d.rim))); return wm.get(q); };
     const m = { d, body: E.mesh(g.body), hide: E.mesh(g.hide), wheels: d.wheel === 'none' ? [] : def.wheels.map(w => wheel(w.r, w.ax > 0.5 && d.wf || d.ww)),
-      rest: def.susLen - Math.min(...def.wheels.map(w => w.ay - w.r)), trailers: (def.trailers || []).map((t, i) => ({ body: E.mesh(wagonGeo(col, i)), wheel: wheel(t.wheels[0].r, d.ww), rest: t.susLen - t.wheels[0].ay + t.wheels[0].r })) };
+      rest: def.susLen - Math.min(...def.wheels.map(w => w.ay - w.r)), trailers: (def.trailers || []).map((t, i) => ({ body: E.mesh(wagon(i)), wheel: wheel(t.wheels[0].r, d.ww), rest: t.susLen - t.wheels[0].ay + t.wheels[0].r })) };
     // kaukomalli: kaikki yhdessä verkossa = yksi piirtokutsu
     const far = new Geo(), add = (q, x = 0, y = 0, z = 0) => { const w = q.v; for (let i = 0; i < w.length; i += 11) far.v.push(w[i] + x, w[i + 1] + y, w[i + 2] + z, w[i + 3], w[i + 4], w[i + 5], w[i + 6], w[i + 7], w[i + 8], w[i + 9], w[i + 10]); };
-    add(g.body); add(g.hide);
+    add(far0 || g.body); add(g.hide);
     if (d.wheel !== 'none') for (const w of def.wheels) { const f = w.ax > 0.5, q = wheelGeo(d.wheel, w.r, f && d.wf || d.ww, d.rim), t = f && d.twf || d.tw; for (const z of d.bike ? [0] : [-t, t]) add(q, w.ax, w.ay - def.susLen, z); }
     m.far = E.mesh(far);
     if (this.cars.size > 40) { for (const c of this.cars.values()) for (const q of new Set([c.body, c.hide, c.far, ...c.wheels, ...c.trailers.flatMap(t => [t.body, t.wheel])])) E.free(q); this.cars.clear(); } // värejä ja autoja vaihdeltu paljon
@@ -261,7 +271,7 @@ export class View3D {
     return { base, world: mul(base, pitch(st.a)) };
   }
   drawCar(g, inCar) {
-    const E = this.E, st = g.state, m = this.carMesh(g.vid, g.col), d = m.d, def = VEHICLES[g.vid], e = this.eye, dist = st.x - this.cam.x;
+    const E = this.E, st = g.state, m = this.carMesh(g.vid, g.col, g.look), d = m.d, def = VEHICLES[g.vid], e = this.eye, dist = st.x - this.cam.x;
     if (dist > 50 && !def.trailers) { const B = this.bodyMat(st, g.vid, m.rest); E.draw(m.far, mul(T4(this.bp[0] - e[0], this.bp[1] - e[1], this.bp[2] - e[2]), B.world)); return; }
     const draw = (S, body, hide, wdefs, wm, rest, steer) => {
       const B = this.bodyMat(S, g.vid, rest), O = T4(this.bp[0] - e[0], this.bp[1] - e[1], this.bp[2] - e[2]), M = chain(O, B.world), M0 = chain(O, B.base);

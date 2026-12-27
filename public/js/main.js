@@ -16,6 +16,7 @@ import { makeQR } from '../shared/qr.js';
 import { CUP_LENGTHS, TEAM_RULES, TEAMS } from '../shared/cup.js';
 import { BOX_RULES } from '../shared/items.js';
 import { itemPlay } from './itemplay.js';
+import { TUNE, NO_LOOK, tuneItem } from '../shared/tune.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
@@ -240,6 +241,7 @@ function onMsg(m) {
       break;
     }
     case 'bump': gotBump(m); break;
+    case 'honk': gotHonk(m.id); break;
     case 'item': case 'oilgone': IT.message(S.game, m, S.parts); break;
     case 'out': finishRun('quit'); break; // peli oli taustalla liian kauan
     case 'last': // muut ovat ulkona: palvelin päättää kierroksen
@@ -391,7 +393,7 @@ function renderLobby() {
   const v = curVeh();
   $('#my-car-name').innerHTML = `<b>${esc(VEHICLES[v].name)}</b> <small>${maxMode() ? '⚡ täydet tehot' : upgSummary(v)}</small>`;
   const me = L.players.find(p => p.id === S.id);
-  requestAnimationFrame(() => drawPreview($('#my-car'), v, me?.color || '#e53935'));
+  requestAnimationFrame(() => drawPreview($('#my-car'), v, me?.color || '#e53935', S.profile?.look));
   colorButtons($('#lobby-colors'), c => { S.wantColor = c; localStorage.setItem('mm_color', c); send({ t: 'color', color: c }); });
   $('#opt-spect').checked = !!me?.spectator;
   $('#btn-start').textContent = me?.spectator ? `▶ Aloita ${st.cup ? 'cup' : 'kierros'} (katsot)` : `▶ Aloita ${st.cup ? 'cup' : 'kierros'}`;
@@ -430,12 +432,12 @@ function renderGarage() {
     card.innerHTML = `<canvas></canvas><b>${esc(v.name)}</b><small>${vid === using ? '✔ Käytössä' : owned ? 'Omistat' : free ? '⚡ Vapaa' : `<i class="coin"></i>${fmt(v.price)}`}</small>`;
     card.onclick = () => { S.garageSel = vid; renderGarage(); };
     grid.appendChild(card);
-    requestAnimationFrame(() => drawPreview(card.querySelector('canvas'), vid, avail ? col : '#9e9e9e'));
+    requestAnimationFrame(() => drawPreview(card.querySelector('canvas'), vid, avail ? col : '#9e9e9e', avail ? P.look : null));
   }
   const v = VEHICLES[sel], owned = P.owned.includes(sel);
   $('#g-name').textContent = v.name;
   $('#g-desc').textContent = v.desc + (v.roof ? ' 🛡 Umpihytti: katolleen päätyminen ei ole kolari.' : '');
-  requestAnimationFrame(() => drawPreview($('#g-car'), sel, col));
+  requestAnimationFrame(() => drawPreview($('#g-car'), sel, col, tryLook()));
   const act = $('#g-action');
   if (sel === using) {
     act.innerHTML = '<p class="hint">✔ Tämä ajoneuvo on valittuna</p>' + (free ? '<p class="hint">⚡ Täydet tehot -kierros: kaikki ajoneuvot vapaasti käytössä täysillä päivityksillä.</p>' : '');
@@ -480,7 +482,43 @@ function renderGarage() {
   }).join('');
   for (const b of document.querySelectorAll('#upgrades button')) b.onclick = () => send({ t: 'buy', kind: 'upg', v: sel, stat: b.dataset.u });
   renderAccessories();
+  renderTune();
 }
+// ---------- tuunaus ----------
+// Ostamatonta voi kokeilla ensin (S.tune = { cat, id }): se näkyy isossa kuvassa tai kuuluu, ja vasta Osta-nappi maksaa
+const tryLook = () => { const { key, ...l } = { ...NO_LOOK, ...S.profile?.look }; if (S.tune) l[S.tune.cat] = S.tune.id; return l; };
+function swatch(cat, i) {
+  if (i.icon) return `<span class="sw">${i.icon}</span>`;
+  const G = { metal: c => `linear-gradient(160deg,#fff,${c} 35%,#444 60%,#fff)`, lava: () => 'linear-gradient(120deg,#3a0d08,#ff7a00,#d8360a,#ffe14d)', galaxy: () => 'linear-gradient(120deg,#120a33,#5a2bb0,#e04bc5)', rainbow: () => 'linear-gradient(90deg,#f44,#fb3,#ff4,#4f7,#4cf,#85f)', neon: c => `radial-gradient(#fff,${c} 60%)` };
+  if (cat === 'paint') return `<span class="sw" style="background:${i.col ? G[i.fx]?.(i.col) || i.col : S.lobby?.players.find(p => p.id === S.id)?.color || '#e53935'}"></span>`;
+  if (cat === 'pattern' && i.price) return `<span class="sw">${{ raidat: '🏁', pilkut: '⚪', shakki: '♟️', salama: '⚡', seepra: '🦓', maasto: '🌲', liekit: '🔥' }[i.id]}</span>`;
+  return '<span class="sw">🚫</span>';
+}
+function renderTune() {
+  const P = S.profile, on = !!S.tuneTab, T = S.tune, box = $('#tune'), top = box.parentElement.scrollTop;
+  $('#tab-upg').classList.toggle('on', !on); $('#tab-tune').classList.toggle('on', on);
+  box.classList.toggle('hidden', !on); $('#upg-wrap').classList.toggle('hidden', on);
+  if (!on) return;
+  if (T && P.tuned?.includes(`${T.cat}:${T.id}`)) S.tune = null; // osto meni läpi
+  const t = S.tune && tuneItem(S.tune.cat, S.tune.id);
+  box.innerHTML = `<p class="hint">Ulkonäkö ja äänet koskevat kaikkia ajoneuvojasi ja näkyvät muillekin. Kokeile ensin – maksat vasta, kun ostat.</p>`
+    + (t ? `<div id="try-bar"><canvas id="try-car"></canvas><b>Kokeilet: ${esc(t.name)}</b><button class="big" id="try-buy" ${P.coins < t.price ? 'disabled' : ''}>Osta <i class="coin"></i>${fmt(t.price)}</button><button id="try-no">Peru</button></div>` : '')
+    + Object.entries(TUNE).map(([cat, c]) => `<h4>${c.icon} ${c.name}</h4><div class="chips">${c.items.map(i => {
+      const own = !i.price || P.tuned?.includes(`${cat}:${i.id}`), use = P.look?.[cat] === i.id;
+      return `<button class="chip${own ? ' own' : ''}${use ? ' on' : ''}${S.tune?.cat === cat && S.tune.id === i.id ? ' try' : ''}" data-cat="${cat}" data-id="${i.id}">${swatch(cat, i)}<span>${esc(i.name)}</span><small>${use ? '✔ Käytössä' : own ? 'Omistat' : `<i class="coin"></i>${fmt(i.price)}`}</small></button>`;
+    }).join('')}</div>`).join('');
+  box.parentElement.scrollTop = top;
+  for (const b of box.querySelectorAll('.chip')) b.onclick = () => {
+    const { cat, id } = b.dataset, i = tuneItem(cat, id);
+    if (cat === 'horn') { snd.init(); snd.horn(id); } if (cat === 'engine') snd.demo(id);
+    if (!i.price || P.tuned?.includes(`${cat}:${id}`)) { S.tune = null; send({ t: 'look', cat, id }); } else S.tune = { cat, id };
+    renderGarage();
+  };
+  if (t) { requestAnimationFrame(() => $('#try-car') && drawPreview($('#try-car'), S.garageSel || curVeh(), S.lobby?.players.find(p => p.id === S.id)?.color || '#e53935', tryLook()));
+    $('#try-buy').onclick = () => send({ t: 'buy', kind: 'tune', cat: S.tune.cat, id: S.tune.id }); $('#try-no').onclick = () => { S.tune = null; renderGarage(); }; }
+}
+$('#tab-upg').onclick = () => { S.tuneTab = false; S.tune = null; renderGarage(); };
+$('#tab-tune').onclick = () => { S.tuneTab = true; renderGarage(); };
 function renderAccessories() {
   const P = S.profile, items = P.items || {}, gear = P.gear || [];
   $('#accessories').innerHTML = ACCESSORIES.map(a => {
@@ -582,6 +620,7 @@ addEventListener('keydown', e => {
     if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
   }
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
+  if (e.code === 'KeyH' && S.screen === 'game' && !e.repeat) honk();
   if (e.code === 'KeyE' && S.screen === 'game' && !e.repeat) IT.use(S.game, S.gh || []);
   if ((e.code === 'KeyN' || e.code === 'Space') && S.screen === 'game') { fireNitro(); e.preventDefault(); }
   if (e.code === 'KeyM') { const on = !(OPT.sfx || OPT.music); OPT.sfx = OPT.music = on; applyOpts(); }
@@ -820,11 +859,12 @@ function startGame(m, spectate) {
   IT.start(S.game, !!st.boxes);
   requestAnimationFrame(placeItem);
   V3.particles = [];
-  if (S.game.v3) V3.prepare(m.parts.map(p => ({ vid: p.vehicle, col: p.color })));
+  if (S.game.v3) V3.prepare(m.parts.map(p => ({ vid: p.vehicle, col: p.color, look: p.look })));
   R.setMax(isTouch ? (S.game.v3 ? 1.5 : 1.6) : 2); // puhelimen 3x-näytöllä täysi tarkkuus vain hidastaisi
   document.body.classList.toggle('m3d', t3);
   document.body.classList.toggle('driving', !!car);
-  $('#btn-cam').classList.toggle('hidden', !S.game.v3);
+  $('#btn-cam').classList.toggle('hidden', !S.game.v3); $('#btn-horn').classList.toggle('d2', !S.game.v3);
+  S.game.look = me?.look || null; snd.engKind = me?.look?.engine || 'std'; clearInterval(snd.demoT);
   if (t3 && !V3.ok) addFeed('Laitteesi ei tue 3D-grafiikkaa – näytetään sivukuva');
   if (car) { R.cam.x = car.x + 4; R.cam.y = car.y + 1; }
   R.cam.s = R.baseScale(S.game.stage);
@@ -868,6 +908,27 @@ function sendState() {
   send({ t: 'st', s, d: g.maxX, r: g.round });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
+// ---------- tuuttaus ja vanat ----------
+function honk() {
+  const g = S.game, now = performance.now();
+  if (!g?.car || g.done || now - (g.honkT || -1e4) < 750) return;
+  g.honkT = now; snd.horn(g.look?.horn); send({ t: 'honk' });
+}
+$('#btn-horn').addEventListener('pointerdown', e => { e.preventDefault(); honk(); });
+function gotHonk(id) {
+  const g = S.game, p = S.parts.get(id), gh = (S.gh || []).find(q => q.id === id);
+  if (!g || !p || S.screen !== 'game') return;
+  const d = gh ? Math.abs(gh.state.x - (g.car?.x ?? gh.state.x)) : 0;
+  snd.horn(p.look?.horn, Math.max(0.12, 1 - d / 120) * 0.8);
+  p.honk = performance.now();
+}
+function trail(look, s, vx, z) {
+  const t = look && look.trail !== 'none' && tuneItem('trail', look.trail);
+  if (!t || Math.abs(vx) < 4 || Math.random() > 0.55) return;
+  const c = Math.cos(s.a), n = Math.sin(s.a), hue = t.cols ? null : (performance.now() / 900) % 1;
+  const col = t.cols ? t.cols[Math.floor(Math.random() * t.cols.length)] : ['#ff4d4d', '#ffb13d', '#fff04d', '#4dff7c', '#4dc3ff', '#8c5bff'][Math.floor(hue * 6)];
+  fx(s.x - 1.5 * c, s.y - 1.5 * n + 0.1, vx * 0.12, look.trail === 'liekki' ? 1.2 : 0.8 + Math.random() * 1.4, col, 0.13 + Math.random() * 0.09, look.trail === 'liekki' ? 0.45 : 1, z + (Math.random() - 0.5) * 0.7);
+}
 const FELL = { lava: ['Paloit laavaan!', 'Laavaan!'], water: ['Upposit!', 'Molskis!'], gap: ['Putosit katolta!', 'Putosit!'] };
 function splash(car) { for (let i = 0; i < 34; i++) fx(car.x + (Math.random() - 0.5) * 3, car.y + 0.2, car.vx * 0.2 + (Math.random() - 0.5) * 5, 3 + Math.random() * 5, i % 3 ? '#e1f5fe' : '#81d4fa', 0.14 + Math.random() * 0.1, 0.9); }
 const sunk = g => (g.sinkT ? Math.min(2.4, g.sinkT * 1.7) : 0); // kuinka syvällä uppoava auto on
@@ -1219,7 +1280,7 @@ function ghostStates() {
       s.vy = (B.y - A.y) * f; s.va = (B.a - A.a) * f;
       if (Math.abs(B.x - A.x) < 8) advance(g.T, s, Math.min(0.3, (now - (P.t + (Q.t - P.t) * t)) / 1000 + 0.035), carBox(p.vehicle, VEHICLES[p.vehicle], dims(p.vehicle)).rest);
     }
-    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, team: p.team, tag: TEAMS[p.team]?.col, state: s });
+    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, team: p.team, look: p.look, tag: TEAMS[p.team]?.col, state: s });
   }
   return out;
 }
@@ -1380,7 +1441,8 @@ function nameTags(g, ghosts) {
     if (!p || p[2] > 160 || gh.name === g.watchName && !g.car) continue;
     let n = NAMES.get(gh.id);
     if (!n) { n = { el: document.createElement('div') }; n.el.className = 'tag'; $('#names').appendChild(n.el); NAMES.set(gh.id, n); }
-    if (n.name !== gh.name) { n.el.textContent = n.name = gh.name; n.el.style.color = gh.tag || ''; }
+    const name = performance.now() - (S.parts.get(gh.id)?.honk || -1e4) < 1100 ? `📯 ${gh.name}` : gh.name;
+    if (n.name !== name) { n.el.textContent = n.name = name; n.el.style.color = gh.tag || ''; }
     const op = Math.round((s.done ? 0.5 : g.car && s.x < g.car.x + 1 ? 0.45 : 1) * Math.min(1, (170 - p[2]) / 40) * 20) / 20;
     n.el.style.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0) translate(-50%,-50%) scale(${Math.max(0.6, Math.min(1.1, 17 / p[2])).toFixed(2)})`;
     if (n.op !== op) n.el.style.opacity = n.op = op;
@@ -1472,10 +1534,12 @@ function step(now) {
     if (!g.v3) updateCamera(dt, target, g.stage);
     const world = {
       T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
-      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y - sunk(g), a: car.a, wheels: sunk(g) ? car.wh.map(w => ({ ...w, y: w.y - sunk(g) })) : car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
+      me: car ? { vid: g.vid, col: g.col, look: g.look, state: { x: car.x, y: car.y - sunk(g), a: car.a, wheels: sunk(g) ? car.wh.map(w => ({ ...w, y: w.y - sunk(g) })) : car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
         speed: car.speed, steer: car.st || 0, crashed: car.crashed || g.done } : null,
       ghosts, items: g.it.on ? { boxes: g.it.boxes.list, oils: g.it.oils, balls: IT.balls(g, ghosts) } : null,
     };
+    if (car && !g.done && !car.crashed) trail(g.look, car, car.vx, car.z || 0);
+    for (const gh of ghosts) if (!gh.state.done) trail(gh.look, gh.state, gh.state.vx, gh.state.z);
     world.holes = g.holes; const wxAt = car || ghosts.find(gh => gh.name === g.watchName)?.state;
     if (wxAt) weather(g, wxAt.x, dt); world.flash = g.flash;
     const fr = g.it.frost > 0 ? '1' : '0';

@@ -1,4 +1,14 @@
 // Syntetisoidut äänet WebAudiolla (ei äänitiedostoja).
+// Moottoriäänet: a/b = aaltomuodot, f0 + kierrokset · f1 = taajuus, r = toisen äänen suhde, cut = suodatin, v0/v1 = voimakkuus, am/dep = sykintä
+const ENGINES = {
+  std: { a: 'sawtooth', b: 'square', f0: 34, f1: 120, r: 0.5, cut: 700, v0: 0.035, v1: 0.05 },
+  mopo: { a: 'square', b: 'sawtooth', f0: 95, f1: 290, r: 1.01, cut: 1900, v0: 0.02, v1: 0.03, am: 24, am2: 40, dep: 0.35 },
+  sahko: { a: 'sine', b: 'triangle', f0: 170, f1: 900, r: 1.5, cut: 3000, v0: 0.012, v1: 0.035 },
+  heppa: { a: 'sine', b: 'sine', f0: 40, f1: 10, r: 1, cut: 200, v0: 0, v1: 0, clop: true },
+  kissa: { a: 'sawtooth', b: 'triangle', f0: 52, f1: 34, r: 0.5, cut: 480, v0: 0.09, v1: 0.05, am: 21, am2: 9, dep: 0.75 },
+  v8: { a: 'sawtooth', b: 'square', f0: 27, f1: 78, r: 0.75, cut: 560, v0: 0.075, v1: 0.09, am: 9, am2: 26, dep: 0.55 },
+  ufo: { a: 'sine', b: 'sine', f0: 240, f1: 520, r: 1.02, cut: 2600, v0: 0.03, v1: 0.03, vib: 45, am: 7, am2: 8, dep: 0.5 },
+};
 export class Sound {
   constructor() {
     this.ctx = null;
@@ -27,7 +37,8 @@ export class Sound {
     this.eng2 = c.createOscillator(); this.eng2.type = 'square';
     const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; f.Q.value = 2;
     this.engGain = c.createGain(); this.engGain.gain.value = 0;
-    this.eng.connect(f); this.eng2.connect(f); f.connect(this.engGain); this.engGain.connect(this.master);
+    this.eng.connect(f); this.eng2.connect(f); this.engF = f; this.engAm = c.createGain(); f.connect(this.engAm); this.engAm.connect(this.engGain); this.engGain.connect(this.master);
+    this.lfo = c.createOscillator(); this.lfoG = c.createGain(); this.lfoG.gain.value = 0; this.lfo.connect(this.lfoG); this.lfoG.connect(this.engAm.gain); this.lfo.start(); // sykintä (V8, kissa, ufo)
     this.eng.start(); this.eng2.start();
     // turbo: korkea vihellys joka nousee kierrosten mukana
     this.tur = c.createOscillator(); this.tur.type = 'sine';
@@ -146,11 +157,36 @@ export class Sound {
   }
   engine(on, rpm, thr) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, fr = 34 + rpm * 120;
+    const t = this.ctx.currentTime, E = ENGINES[this.engKind] || ENGINES.std, fr = E.f0 + rpm * E.f1 + (E.vib ? Math.sin(t * 11) * E.vib : 0);
+    if (this.engSet !== E) { this.engSet = E; this.eng.type = E.a; this.eng2.type = E.b; this.engF.frequency.value = E.cut; }
     this.eng.frequency.setTargetAtTime(fr, t, 0.06);
-    this.eng2.frequency.setTargetAtTime(fr * 0.5, t, 0.06);
-    this.engGain.gain.setTargetAtTime(on ? 0.035 + 0.05 * thr : 0, t, 0.12);
+    this.eng2.frequency.setTargetAtTime(fr * E.r, t, 0.06);
+    this.lfo.frequency.setTargetAtTime(E.am ? E.am + rpm * (E.am2 || 0) : 1, t, 0.06); this.lfoG.gain.setTargetAtTime(E.dep || 0, t, 0.05);
+    this.engGain.gain.setTargetAtTime(on ? E.v0 + E.v1 * thr : 0, t, 0.12);
+    if (E.clop && on && rpm > 0.04 && t > (this.clopT || 0)) { // kavioiden kopse
+      this.clopT = t + 0.42 / (0.8 + rpm * 2.6); this.clopN = ((this.clopN || 0) + 1) % 4;
+      this.blip(this.clopN & 1 ? 760 : 610, 0.06, 'triangle', 0.3, -330); this.blip(1500, 0.02, 'square', 0.05, -700);
+    }
     if (!on && this.turGain) { this.turGain.gain.setTargetAtTime(0, t, 0.05); this.skG.gain.setTargetAtTime(0, t, 0.05); }
+  }
+  // Näyte autotallissa: moottori kiihtyy pari sekuntia
+  demo(kind) {
+    this.init(); if (!this.ctx) return;
+    const back = this.engKind, t0 = performance.now(); clearInterval(this.demoT); this.engKind = kind;
+    this.demoT = setInterval(() => { const q = (performance.now() - t0) / 2200; if (q >= 1) { clearInterval(this.demoT); this.engine(false, 0, 0); this.engKind = back; } else this.engine(true, Math.sin(q * Math.PI) * 0.9, 1); }, 50);
+  }
+  // Tuuttaukset; vol = voimakkuus etäisyyden mukaan (0…1)
+  horn(id, vol = 1) {
+    const b = (f, d, ty, v, s, dl) => this.blip(f, d, ty, v * vol, s, dl);
+    switch (id) {
+      case 'ankka': for (const d of [0, 0.2]) { b(620, 0.15, 'sawtooth', 0.16, -260, d); b(930, 0.12, 'square', 0.06, -380, d); } break;
+      case 'lehma': b(150, 0.45, 'sawtooth', 0.22, 60, 0); b(208, 0.8, 'sawtooth', 0.24, -85, 0.38); b(105, 1.1, 'triangle', 0.2, -20, 0.05); break;
+      case 'laiva': for (const f of [92, 116, 139]) b(f, 1.7, 'sawtooth', 0.14, -3, 0); break;
+      case 'robotti': [880, 440, 1170, 660, 990, 330].forEach((f, i) => b(f, 0.09, 'square', 0.1, 0, i * 0.09)); break;
+      case 'sireeni': for (let i = 0; i < 3; i++) { b(620, 0.26, 'triangle', 0.24, 330, i * 0.5); b(950, 0.26, 'triangle', 0.24, -330, i * 0.5 + 0.25); } break;
+      case 'fanfaari': [[523, 0], [523, 0.13], [659, 0.26], [784, 0.4], [659, 0.6], [1047, 0.74]].forEach(([f, d], i) => { b(f, i === 5 ? 0.6 : 0.17, 'sawtooth', 0.12, 0, d); b(f * 1.5, i === 5 ? 0.6 : 0.17, 'square', 0.04, 0, d); }); break;
+      default: b(392, 0.38, 'square', 0.12, 0, 0); b(494, 0.38, 'sawtooth', 0.1, 0, 0);
+    }
   }
   blip(freq, dur = 0.08, type = 'sine', vol = 0.2, slide = 0, delay = 0) {
     if (!this.ctx || this.muted) return;

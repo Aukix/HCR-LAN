@@ -232,3 +232,14 @@ button.tm { padding: 1px 8px; font-size: 11px; border-radius: 8px; min-height: 0
 #btn-item:active { transform: scale(.92); }
 #frost { position: absolute; inset: 0; opacity: 0; transition: opacity .25s; pointer-events: none; background: radial-gradient(ellipse at center, rgba(255,255,255,0) 35%, rgba(225,245,254,.92) 100%); }
 body:not(.driving) #btn-item { display: none; }
+
+/* tuunaus */
+#btn-horn { position: absolute; right: calc(max(10px, env(safe-area-inset-right)) + 104px); top: max(8px, env(safe-area-inset-top)); pointer-events: auto; touch-action: none; background: rgba(0,0,0,0.4); width: 44px; height: 40px; padding: 0; font-size: 18px; }
+#btn-horn.d2 { right: calc(max(10px, env(safe-area-inset-right)) + 52px); } body:not(.driving) #btn-horn { display: none; }
+.tabs { display: flex; gap: 6px; margin: 10px 0 6px; } .tabs button { flex: 1; opacity: .65; } .tabs button.on { opacity: 1; background: #1976d2; }
+#tune h4 { margin: 10px 0 4px; } .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.chip { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; min-height: 0; font-size: 12px; background: rgba(255,255,255,.07); border: 2px solid transparent; border-radius: 10px; }
+.chip .sw { width: 34px; height: 22px; border-radius: 6px; font-size: 19px; line-height: 22px; text-align: center; } .chip small { font-size: 11px; opacity: .85; } .chip.own small { color: #a5d6a7; }
+.chip.on { border-color: #66bb6a; background: rgba(102,187,106,.18); } .chip.try { border-color: #ffd54f; background: rgba(255,213,79,.16); }
+#try-bar { position: sticky; top: -12px; z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; border-radius: 10px; background: #22384d; } #try-bar b { flex: 1; } #try-bar button { min-height: 0; padding: 8px 12px; }
+#try-car { width: 104px; height: 62px; flex: none; } #try-bar b { font-size: 14px; min-width: 70px; }

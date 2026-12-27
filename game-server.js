@@ -12,6 +12,7 @@ import {
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
 import { BOX_RULES } from './public/shared/items.js';
+import { TUNE, tuneItem, cleanLook } from './public/shared/tune.js';
 import { CUP_LENGTHS, CUP_REWARDS, TEAMS, TEAM_BONUS, TEAM_RULES, drawStages, givePoints, teamScores, cupOrder } from './public/shared/cup.js';
 import { getCert } from './cert.js';
 import { autoUpdate } from './update.js';
@@ -57,6 +58,8 @@ function getProfile(name) {
   p.best3d ||= {};  // 3D-tilan ennätykset erikseen (rata on eri kuin sivukuvassa)
   p.items ||= {};   // lisävarusteet: kulutustavarat (kpl)
   p.gear ||= [];    // lisävarusteet: pysyvät
+  p.tuned = Array.isArray(p.tuned) ? p.tuned : []; // tuunaus: ostetut ('maali:kulta') ja käytössä olevat
+  p.look = cleanLook(p.look, p.tuned);
   p.owned = p.owned.filter(v => own(VEHICLES, v));
   if (!p.owned.includes('maasturi')) p.owned.unshift('maasturi');
   if (!VEHICLES[p.selected] || !p.owned.includes(p.selected)) p.selected = 'maasturi';
@@ -295,7 +298,7 @@ function startRound() {
     Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null, stAt: 0, raceVeh: vehOf(p), raceTeam: s.teams ? p.team : null });
     const r = room.settings.upgrades;
     const gear = r === 'none' ? [] : r === 'max' ? ACCESSORIES.filter(a => a.kind === 'gear').map(a => a.id) : [...p.profile.gear];
-    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none', team: p.raceTeam });
+    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none', team: p.raceTeam, look: p.profile.look });
   }
   broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round, cup: room.cup && { i: room.cup.i + 1, n: room.cup.n } });
   broadcast(lobbyState());
@@ -481,7 +484,7 @@ function onConnect(ws, local = false) {
       if (room.phase === 'running') {
         ws.send({
           t: 'spectate', seed: room.seed, settings: room.settings,
-          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q), team: q.raceTeam })),
+          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q), team: q.raceTeam, look: q.profile.look })),
         });
       }
       if (p.profile.startGift === 'uusi') { p.profile.startGift = true; ws.send({ t: 'feed', text: `🎁 Aloitusraha: +${START_COINS} kolikkoa!` }); }
@@ -569,6 +572,9 @@ function onConnect(ws, local = false) {
           if (!a || pr.coins < a.price) { /* ei rahaa */ }
           else if (a.kind === 'item' && (pr.items[a.id] || 0) < a.max) { pr.coins -= a.price; pr.items[a.id] = (pr.items[a.id] || 0) + 1; }
           else if (a.kind === 'gear' && !pr.gear.includes(a.id)) { pr.coins -= a.price; pr.gear.push(a.id); }
+        } else if (m.kind === 'tune') { // ostettu otetaan heti käyttöön
+          const i = tuneItem(m.cat, m.id), key = `${m.cat}:${m.id}`;
+          if (i?.price && !pr.tuned.includes(key) && pr.coins >= i.price) { pr.coins -= i.price; pr.tuned.push(key); pr.look = { ...pr.look, [m.cat]: i.id }; }
         } else if (m.kind === 'upg' && own(VEHICLES, m.v) && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
           const lv = (pr.upg[m.v] ||= {});
           const cur = lv[m.stat] || 0;
@@ -578,6 +584,16 @@ function onConnect(ws, local = false) {
           }
         }
         saveProfiles(); sendProfile(p); broadcast(lobbyState());
+        break;
+      }
+      case 'look': // tuunauksen vaihto jo ostetuista
+        if (own(TUNE, m.cat)) { p.profile.look = cleanLook({ ...p.profile.look, [m.cat]: m.id }, p.profile.tuned); saveProfiles(); sendProfile(p); }
+        break;
+      case 'honk': { // tuuttaus kuuluu kaikille ajajille
+        const now = Date.now();
+        if (room.phase !== 'running' || !room.parts.includes(p.id) || p.done || now - (p.honkAt || 0) < 700) break;
+        p.honkAt = now;
+        for (const q of players.values()) if (q !== p && q.name) q.ws.send({ t: 'honk', id: p.id });
         break;
       }
       case 'settings':

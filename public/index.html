@@ -88,9 +88,13 @@
       <h3 id="g-name"></h3>
       <p id="g-desc" class="hint"></p>
       <div id="g-action"></div>
+      <div class="tabs"><button id="tab-upg">🔧 Viritys</button><button id="tab-tune">🎨 Tuunaus</button></div>
+      <div id="tune" class="hidden"></div>
+      <div id="upg-wrap">
       <div id="upgrades"></div>
       <h3 class="acc-h">🧰 Lisävarusteet <small>(kaikille ajoneuvoille)</small></h3>
       <div id="accessories"></div>
+      </div>
     </div>
   </div>
 </section>
@@ -123,6 +127,7 @@
     <circle r="28" fill="#1b2530" stroke="#111820" stroke-width="4"/><circle r="9" fill="#ffb300"/><path d="M-13 -94H13V-70H-13Z" fill="#ffb300"/></svg></div>
   <div id="pedal-brake" class="pedal brake"><span>JARRU</span></div>
   <div id="pedal-gas" class="pedal gas"><span>KAASU</span></div>
+  <button id="btn-horn" aria-label="Tuuttaa" title="Tuuttaa (H)">📯</button>
   <button id="btn-item" class="hidden" aria-label="Käytä esine">?</button>
   <div id="frost"></div>
   <button id="btn-nitro" class="nitro hidden">🔥 N₂O<small id="nitro-n">×0</small></button>

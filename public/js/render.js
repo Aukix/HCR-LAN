@@ -620,10 +620,10 @@ export class Renderer {
     if (world.items) this.trackItems(world.items, x0, x1, world.time);
     for (const g of world.ghosts) {
       if (!g.state) continue;
-      drawVehicle(ctx, g.vid, g.col, g.state, 0.55); this.shield(g, world.time);
+      drawVehicle(ctx, g.vid, g.col, g.state, 0.55, g.look); this.shield(g, world.time);
       labels.push([g.state.x, g.state.y + 2.2, g.name, g.tag || '#fff', 0.42, true]);
     }
-    if (world.me) { drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1); this.shield(world.me, world.time); }
+    if (world.me) { drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1, world.me.look); this.shield(world.me, world.time); }
     this.drawParticles(dt);
     for (const q of world.holes || []) { const y = T.height(q.x); ctx.beginPath(); ctx.ellipse(q.x, y - 0.1, 2.3, 0.5, 0, 0, 7); ctx.fillStyle = '#0f3f5e'; ctx.fill(); ctx.strokeStyle = '#f4fbff'; ctx.lineWidth = 0.12; ctx.stroke(); }
     if (stage.night) this.night(world, stage.night);

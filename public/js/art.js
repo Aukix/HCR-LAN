@@ -1,4 +1,6 @@
 // Ajoneuvojen piirrot (omat piirroshahmot). Paikalliset koordinaatit metreinä, y ylös, keula +x.
+import { paintBody, drawHat } from './paint2d.js';
+import { lookKey, tuneItem, hatSpot } from '../shared/tune.js';
 import { VEHICLES } from '../shared/data.js';
 
 const TAU = Math.PI * 2;
@@ -54,14 +56,18 @@ function tube(ctx, pts, lw = 0.08, col = '#9aa1a8') {
   stroke(ctx, pts, 'rgba(255,255,255,0.35)', lw * 0.3);
 }
 // Kiiltävä kori: liukuväri, pyöränkaaret, kiiltoraita ja ääriviiva
+const MAIN_COL = { poliisi: '#f2f2f2', paloauto: '#d32f2f' }; // korin väri autoissa, jotka eivät ole pelaajan värisiä
+let LOOK = null; // piirrettävän auton tuunaus: { col, fx, pattern }
 function bodyFill(ctx, pts, col, o = {}) {
-  const b = bbox(pts);
+  const b = bbox(pts), tuned = LOOK && col === (LOOK.main || LOOK.col);
+  if (tuned && LOOK.main) col = LOOK.col;
   rpath(ctx, pts, o.r ?? 0.1);
   const g = ctx.createLinearGradient(0, b.y1, 0, b.y0);
   g.addColorStop(0, shade(col, 0.32)); g.addColorStop(0.45, col); g.addColorStop(1, shade(col, -0.32));
   ctx.fillStyle = g; ctx.fill();
   ctx.save();
   ctx.clip();
+  if (tuned) paintBody(ctx, b, col, LOOK.fx, LOOK.pattern);
   if (o.inner) o.inner(ctx, b);
   if (o.shine !== false) { ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(b.x0, b.y1 - b.h * 0.3, b.w, Math.min(0.12, b.h * 0.14)); }
   for (const [x, y, R] of o.arches || []) {
@@ -714,9 +720,11 @@ function drawWagon(ctx, col, i) {
 export function vehicleArt(vid) { return ART[vid] || ART.maasturi; }
 
 // s = { x, y, a, wheels: [{x,y,rot}] } maailmakoordinaateissa
-export function drawVehicle(ctx, vid, col, s, alpha = 1) {
+export function drawVehicle(ctx, vid, col, s, alpha = 1, look = null) {
   const def = VEHICLES[vid];
   if (!def) return;
+  LOOK = null;
+  if (lookKey(look)) { const p = tuneItem('paint', look.paint); const main = MAIN_COL[vid]; if (p?.col && !main) col = p.col; LOOK = { main, col: p?.col || main || col, fx: p?.fx, pattern: look.pattern }; }
   const art = vehicleArt(vid);
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -782,6 +790,8 @@ export function drawVehicle(ctx, vid, col, s, alpha = 1) {
     circle(ctx, w.x, w.y, 0.06, '#555', OUT, 0.02);
   }
   local(art.front);
+  if (LOOK && look.hat !== 'none') local(c2 => drawHat(c2, look.hat, hatSpot(def)));
+  LOOK = null;
   ctx.restore();
 }
 
@@ -801,7 +811,7 @@ export function restPose(vid, x = 0, y = 0) {
   return pose;
 }
 
-export function drawPreview(canvas, vid, col) {
+export function drawPreview(canvas, vid, col, look = null) {
   const def = VEHICLES[vid];
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height;
@@ -815,9 +825,10 @@ export function drawPreview(canvas, vid, col) {
   for (const [x, y, r] of def.crash) { maxY = Math.max(maxY, y + r); minX = Math.min(minX, x - r); maxX = Math.max(maxX, x + r); }
   pose.wheels.forEach((w, i) => { const r = def.wheels[i].r; minX = Math.min(minX, w.x - r); maxX = Math.max(maxX, w.x + r); minY = Math.min(minY, w.y - r); });
   if (pose.trailers) for (const t of pose.trailers) minX = Math.min(minX, t.x - 1.2);
+  if (look && look.hat !== 'none') { const q = hatSpot(def); if (q) maxY = Math.max(maxY, q.y + 0.55 * q.s); }
   minX -= 0.55; maxX += 0.55; maxY += 0.2;
   const S = Math.min(W / (maxX - minX + 0.3), H / (maxY - minY + 0.3));
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   ctx.setTransform(dpr * S, 0, 0, -dpr * S, dpr * (W / 2 - cx * S), dpr * (H / 2 + cy * S));
-  drawVehicle(ctx, vid, col, pose, 1);
+  drawVehicle(ctx, vid, col, pose, 1, look);
 }
