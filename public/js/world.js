@@ -329,7 +329,7 @@ export class Car {
     this.g = st.gravity;
     this.airG = st.airG ?? AIR_GRAVITY;
     this.soak = params.soak || 0; this.mud = params.mud ?? 1; this.settle = 0; this.flew = 0;
-    this.fresh = 0; this.airOn = 0;
+    this.fresh = 0; this.airOn = 0; this.flip = false; // flip: volttinappi pohjassa
     this.gScale = Math.min(1, this.g / 9.81);
     this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
     this.drag = st.drag || 0;
@@ -417,6 +417,7 @@ export class Car {
     if (dir !== this.fresh || t < 0.03) this.fresh = 0;
     if (dir && dir !== this.airOn && t > 0.06) this.fresh = dir;
     this.airOn = dir;
+    if (this.flip && dir > 0 && t > 0.03) this.fresh = 1;
     this.nose(gas > 0 || air > 0);
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
@@ -436,7 +437,7 @@ export class Car {
     if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
     const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
     this.pull = 1 - WHEELIE.cut * clamp((rel - 0.08) / 0.35, 0, 1);
-    if (rel + this.w * 0.35 > -0.05) this.lift = this.fresh !== 1 ? 0 : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
+    if (rel + this.w * 0.35 > -0.05) this.lift = this.fresh !== 1 ? 0 : this.flip ? clamp((low - 0.12) / 0.4, 0, 1) : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1); // nappi on tahallinen: toimii matalammallakin
     this.calm = rel > 0.05 && this.w > 0 ? (1 - this.lift) * WHEELIE.damp : 0; // keulan nousu vaimenee matalalla
   }
   applyImp(jx, jy, rx, ry) {

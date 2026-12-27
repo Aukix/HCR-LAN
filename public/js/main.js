@@ -25,7 +25,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const S = {
   ws: null, id: null, profile: null, lobby: null, screen: 'join', game: null,
   ghostBuf: new Map(), parts: new Map(), lastStart: null, garageSel: null,
-  wantColor: localStorage.getItem('mm_color') || null, demo: null, feed: [], flipTips: Number(localStorage.getItem('mm_fliptips')) || 0,
+  wantColor: localStorage.getItem('mm_color') || null, demo: null, feed: [], flipTips: Number(localStorage.getItem('mm_fliptips2')) || 0,
 };
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 if (isTouch) { V3.lift = 1.3; V3.touch = true; if (V3.ok) V3.resize(); } // puhelimessa auto ylemmäs, polkimien välistä näkyviin
@@ -510,9 +510,9 @@ $('#btn-tolobby').onclick = () => send({ t: 'tolobby' });
 $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 
 // ---------------- ohjaus ----------------
-const input = { gas: false, brake: false, steer: 0, kGas: false, kBrake: false, tGas: false, tBrake: false, kLeft: false, kRight: false, tSteer: 0 };
+const input = { gas: false, brake: false, steer: 0, kGas: false, kBrake: false, tGas: false, tBrake: false, flip: false, kFlip: false, tFlip: false, kLeft: false, kRight: false, tSteer: 0 };
 function syncInput() {
-  input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake;
+  input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake; input.flip = input.kFlip || input.tFlip;
   input.steer = Math.max(-1, Math.min(1, (input.kRight ? 1 : 0) - (input.kLeft ? 1 : 0) + Math.sign(input.tSteer) * Math.abs(input.tSteer) ** 1.35)); // kosketus: keskellä tarkempi
 }
 const NOFUEL_TIME = 10; // sekuntia aikaa löytää kanisteri bensan loputtua
@@ -555,12 +555,14 @@ addEventListener('keydown', e => {
     if (GAS_KEYS.includes(e.code)) { input.kGas = true; e.preventDefault(); }
     if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
   }
+  if (e.code === 'KeyF' && S.screen === 'game') input.kFlip = true;
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
   if ((e.code === 'KeyN' || e.code === 'Space') && S.screen === 'game') { fireNitro(); e.preventDefault(); }
   if (e.code === 'KeyM') { const on = !(OPT.sfx || OPT.music); OPT.sfx = OPT.music = on; applyOpts(); }
   syncInput();
 });
 addEventListener('keyup', e => {
+  if (e.code === 'KeyF') input.kFlip = false;
   if (S.game?.t3) { if (KEYS3[e.code]) input[KEYS3[e.code]] = false; }
   else {
     if (GAS_KEYS.includes(e.code)) input.kGas = false;
@@ -571,7 +573,7 @@ addEventListener('keyup', e => {
 addEventListener('blur', () => releaseAll());
 // Polkimet. Kosketuksessa tila lasketaan joka tapahtumalla uudelleen siitä, missä sormet OIKEASTI ovat
 // (e.touches) – näin poljin ei voi jäädä pohjaan, vaikka selain hukkaisi sormen nostamisen.
-const PEDALS = [[$('#pedal-gas'), 'tGas'], [$('#pedal-brake'), 'tBrake']];
+const PEDALS = [[$('#pedal-gas'), 'tGas'], [$('#pedal-brake'), 'tBrake'], [$('#btn-flip'), 'tFlip']]; // volttinappi toimii kuin poljin: vaikuttaa niin kauan kuin sormi on päällä
 function setPedal(key, on) {
   if (input[key] === on) return;
   input[key] = on;
@@ -620,6 +622,7 @@ const steerMode = () => (OPT.steer === 'tilt' && !TILT.on ? 'pad' : OPT.steer); 
 function applySteer() {
   const m = steerMode();
   for (const k of ['pad', 'wheel', 'tilt']) document.body.classList.toggle('st-' + k, k === m);
+  requestAnimationFrame(placeFlip);
   $('#tilt-box').classList.toggle('hidden', OPT.steer !== 'tilt');
   $('#tilt-msg').textContent = TILT.on ? '✔ Kallistus toimii: käännä puhelinta kuin rattia.' : TILT.fail || 'Napauta ruutua, niin kallistus otetaan käyttöön.';
   $('#tilt-go').classList.toggle('hidden', TILT.on || !TILT.fail || window.isSecureContext);
@@ -662,6 +665,12 @@ function toggleCam() {
   toast(OPT.cam === 'fp' ? '🎥 Ohjaamosta' : '🎥 Takaa', '#fff', 0.9);
 }
 $('#btn-cam').onclick = toggleCam;
+// Volttinappi heti vasemman ohjaimen (nuolet, ratti tai jarru) yläpuolelle
+function placeFlip() {
+  const b = $('#btn-flip'), r = ['#steer-pad', '#steer-wheel', '#pedal-brake'].map(s => $(s).getBoundingClientRect()).find(q => q.width && q.left < innerWidth / 3);
+  b.style.left = r ? `${r.left}px` : ''; b.style.bottom = r ? `${innerHeight - r.top + 12}px` : ''; b.style.width = r ? `${Math.max(120, Math.min(190, r.width))}px` : '';
+}
+addEventListener('resize', () => requestAnimationFrame(placeFlip));
 function hitPedal(x, y) {
   for (const [el, key] of PEDALS) {
     const r = el.getBoundingClientRect(), m = 14;
@@ -679,7 +688,7 @@ function touchPedals(e) {
   const pr = PAD.getBoundingClientRect();
   if (pr.width) for (const t of e.touches) {
     const x = t.clientX, y = t.clientY;
-    if (x < pr.left - 20 || x > pr.right + 40 || y < pr.top - 40 || y > pr.bottom + 30) continue;
+    if (x < pr.left - 20 || x > pr.right + 40 || y < pr.top - 40 || y > pr.bottom + 30 || hitPedal(x, y)) continue;
     const v = (x - (pr.left + pr.right) / 2) / (pr.width * 0.36);
     steer = Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v) - 0.08)); onPad = true;
   }
@@ -697,7 +706,7 @@ for (const [el, key] of PEDALS) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, e => { if (e.pointerType !== 'touch') setPedal(key, false); });
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-const releaseAll = () => { input.kGas = input.kBrake = input.kLeft = input.kRight = false; wt.id = null; wt.acc = 0; turnRim(0, true); setSteer(0); for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
+const releaseAll = () => { input.kFlip = input.kGas = input.kBrake = input.kLeft = input.kRight = false; wt.id = null; wt.acc = 0; turnRim(0, true); setSteer(0); for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
 function togglePause() {
@@ -794,6 +803,7 @@ function startGame(m, spectate) {
   R.setMax(isTouch ? (S.game.v3 ? 1.5 : 1.6) : 2); // puhelimen 3x-näytöllä täysi tarkkuus vain hidastaisi
   document.body.classList.toggle('m3d', t3);
   document.body.classList.toggle('driving', !!car);
+  requestAnimationFrame(placeFlip);
   $('#btn-cam').classList.toggle('hidden', !S.game.v3);
   if (t3 && !V3.ok) addFeed('Laitteesi ei tue 3D-grafiikkaa – näytetään sivukuva');
   if (car) { R.cam.x = car.x + 4; R.cam.y = car.y + 1; }
@@ -930,7 +940,10 @@ function updateGame(dt, ghosts = []) {
   const gas = canDrive && input.gas && g.fuel > 0 ? 1 : 0;
   const brake = canDrive && input.brake ? 1 : 0;
   const wasCrashed = car.crashed, wasAir = !car.groundedAny, vyBefore = car.vy;
-  const air = canDrive ? (input.gas ? 1 : input.brake ? -1 : 0) : 0;
+  const air = canDrive ? (input.flip || input.gas ? 1 : input.brake ? -1 : 0) : 0;
+  car.flip = canDrive && input.flip;
+  const up = canDrive && !car.groundedAny && (car.airTime || 0) > 0.12; // nappi kirkastuu, kun voltti on mahdollinen
+  if (up !== g.flipLit) { g.flipLit = up; $('#btn-flip').classList.toggle('air', up); }
   // ilokaasu: työntövoima auton suuntaan
   if (g.nitroT > 0 && canDrive) {
     g.nitroT -= dt;
@@ -1017,14 +1030,14 @@ function updateGame(dt, ghosts = []) {
       g.airT += dt; g.airRot += car.w * dt;
       // vinkki: pohjassa pidetty kaasu ei tee volttia (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
       if (g.airT > 0.6 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
-        g.tipped = true; localStorage.setItem('mm_fliptips', ++S.flipTips);
-        toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen' : 'Voltti: päästä kaasu ja paina uudelleen', '#80d8ff', 2.2);
+        g.tipped = true; localStorage.setItem('mm_fliptips2', ++S.flipTips);
+        toast(isTouch ? 'Voltti: pidä VOLTTI-nappia pohjassa ilmassa' : 'Voltti: pidä F-näppäintä pohjassa ilmassa', '#80d8ff', 2.2);
       }
     } else {
       if (g.airT > 0.3 && !car.crashed) {
         const flips = Math.floor((Math.abs(g.airRot) + 0.7) / TAU);
         if (flips > 0) {
-          if (S.flipTips < 3) localStorage.setItem('mm_fliptips', S.flipTips = 3); // osaa jo
+          if (S.flipTips < 3) localStorage.setItem('mm_fliptips2', S.flipTips = 3); // osaa jo
           let gain = 0;
           for (let i = 0; i < flips; i++) { gain += FLIP_BASE * g.combo; g.combo = Math.min(COMBO_MAX, g.combo + 1); }
           addCoins(gain);
@@ -1284,7 +1297,7 @@ function hud(g, ghosts) {
     txt(`👀 Katsot: ${g.watchName}`, W / 2, H - pad - 34 * sc, 16, '#fff', 'center');
     txt(isTouch ? 'Napauta ruutua vaihtaaksesi pelaajaa' : 'Klikkaa tai ← → vaihtaaksesi pelaajaa', W / 2, H - pad - 14 * sc, 12, '#ccc', 'center');
   }
-  if (OPT.hints && !isTouch && g.car && g.time < 8) txt(g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
+  if (OPT.hints && !isTouch && g.car && g.time < 8) txt(g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   F voltti   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    F = voltti    Esc = tauko', W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
 }
 
 // Pieni kuva omasta autosta maastoprofiiliin (piirretään kerran, sen jälkeen vain käännetään)
