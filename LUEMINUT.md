@@ -37,10 +37,15 @@ Isäntä valitsee aulassa **Ajotilan**: *3D – takaa kuvattu* (oletus) tai *2D 
 3D-tilassa samat kentät, ajoneuvot, päivitykset, voltit ja kolikot ovat käytössä, mutta tiellä on
 leveyttä ja mutkia – ja autoa ohjataan itse:
 
-- **Puhelin:** vasemmalla ohjausalue (sormi vasemmalle/oikealle, mitä kauemmas keskeltä sitä jyrkemmin),
-  oikealla JARRU ja KAASU. 🎥-nappi vaihtaa kameran takaa ohjaamoon ja takaisin.
+- **Puhelin:** vasemmalla ohjaus, oikealla JARRU ja KAASU. 🎥-nappi vaihtaa kameran takaa ohjaamoon ja takaisin.
+  Ohjaustavan voi valita: ⚙ Asetukset → **Ohjaus puhelimessa**:
+  - *◀ ▶ Nuolet*: mitä kauemmas keskeltä painat, sitä jyrkemmin auto kääntyy
+  - *🛞 Ratti*: pyöritä rattia sormella, irrotus suoristaa
+  - *📱 Puhelimen kallistus*: käännä puhelinta kuin rattia (katso alta)
 - **Tietokone:** ↑ / W = kaasu, ↓ / S = jarru, ← → / A D = ohjaus, C = kamera, N tai välilyönti = ilokaasu.
 - Kivet, kannot, rungot ja kraatterit voi **väistää**. Suolla pitkospuut ovat vain osassa tietä: ohjaa sillalle!
+- **Toisia voi tönäistä:** aja perään tai kylkeen. Raskas auto työntää kevyttä enemmän, ja kyljestä tönäisty
+  luistaa hetken. Ylikin voi hypätä. Tarkistuspisteelle palannut auto on hetken koskematon.
 - Kolikot ja kanisterit ovat eri kaistoilla; kanisterin yllä on punainen valokeila, joka näkyy kauas.
 - Piennar hidastaa ja reunavalliin osuminen vie vauhtia. Liukkaalla ja kovassa vauhdissa auto luisuu,
   ja ilmassa auto lentää suoraan, vaikka tie kääntyisi – hidasta ennen mutkaa.
@@ -50,13 +55,24 @@ leveyttä ja mutkia – ja autoa ohjataan itse:
   hieman, *Pois* = ohjaat mutkat kokonaan itse.
 - 3D-tilalla on omat ennätykset, koska rata on erilainen kuin sivukuvassa.
 
-Grafiikka on omaa WebGL-koodia, joten nettiyhteyttä tai lisäosia ei tarvita. Tarkkuus joustaa itsestään,
-jos laite ei pysy perässä. Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
+### Kallistusohjaus
+
+Selaimet antavat puhelimen asentotiedon vain suojatussa (**https**) osoitteessa. Kun valitset kallistuksen, peli
+tarjoaa nappia *Siirry suojattuun osoitteeseen*. Osoite on sama, mutta alussa on `https://`. Selain varoittaa
+varmenteesta, koska palvelin on tehnyt sen itse: valitse **Lisäasetukset → Jatka** (iPhonella *Lisää tietoja →
+Avaa sivusto*). Nimi ja asetukset siirtyvät mukana. iPhone kysyy vielä luvan liikeanturiin.
+Herkkyyttä voi säätää asetuksista. Jos anturi ei toimi, käytössä ovat nuolet.
+
+### Sujuvuus puhelimessa
+
+Peli mittaa ruudunpäivitystä ja säätää tarkkuutta ja näkyvyyttä itse. Jos kuva silti nykii, valitse
+⚙ Asetukset → Grafiikka: *Kevyt*. Grafiikka on omaa WebGL-koodia, joten nettiyhteyttä tai lisäosia ei tarvita.
+Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 
 ## Peli
 
 - **Pisin matka**: aja niin pitkälle kuin pääset. Kierros päättyy, kun kaadut (pää osuu maahan)
-  tai bensa loppuu.
+  tai bensa loppuu. Kun kaikki muut ovat ulkona, kierros päättyy myös viimeiseltä. Yksin saa ajaa vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa kaasu kallistaa taaksepäin ja jarru eteenpäin.
@@ -82,6 +98,8 @@ Vaikeammissa kentissä kolikot ovat arvokkaampia (x1,2–x1,5).
 Pelaajien kolikot, ajoneuvot, pokaalit ja ennätykset tallentuvat nimen perusteella tiedostoon
 `data/profiles.json` palvelinkoneelle.
 
+Jos puhelin lukittuu tai WLAN katkeaa, peli liittyy itsestään takaisin.
+
 ## Asetukset ⚙
 
 Aulan yläkulmasta tai pelin valikosta: taustamusiikki ja äänitehosteet (päälle/pois ja
@@ -95,13 +113,15 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
 
 ## Tiedostot
 
-- `server.js` – palvelin (HTTP + WebSocket, ei ulkoisia riippuvuuksia)
+- `server.js` – palvelin (HTTP/HTTPS + WebSocket samassa portissa, ei ulkoisia riippuvuuksia)
+- `cert.js` – https-varmenteen teko (tallentuu tiedostoon `data/cert.json`)
 - `public/` – itse peli (HTML5 canvas)
   - `shared/data.js` – kentät, ajoneuvot ja päivitykset (näitä on helppo säätää)
   - `js/world.js` – maasto ja fysiikka
   - `js/render.js` – 2D-grafiikka
   - `js/track3d.js` – 3D-rata: mutkat, kaistat, ohjaus ja luisu
-  - `js/view3d.js` – 3D-näkymä: kamera, maasto, valot (kenttien 3D-värit: taulukko `S3`)
+  - `js/view3d.js` – 3D-näkymä: kamera, autot, taivas, valot ja laadun säätö
+  - `js/chunk3d.js` – 3D-radan maasto ja maisema (kenttien 3D-värit: taulukko `S3`), `js/chunkworker.js` rakentaa sen taustasäikeessä
   - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
   - `js/gl3.js` – pieni WebGL-moottori
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka

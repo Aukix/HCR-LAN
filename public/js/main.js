@@ -5,8 +5,9 @@ import {
   ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
-import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ } from './track3d.js';
+import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, advance } from './track3d.js';
 import { Renderer, drawPreview, drawVehicle } from './render.js';
+import { restPose } from './art.js';
 import { View3D } from './view3d.js';
 import { dims } from './models3d.js';
 import { Sound } from './audio.js';
@@ -14,8 +15,7 @@ import { makeQR } from '../shared/qr.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
-const V3 = new View3D($('#game3d')); // 3D-näkymä; V3.ok = false, jos laite ei tue WebGL:ää
-if ('ontouchstart' in window || navigator.maxTouchPoints > 0) V3.lift = 1.3; // puhelimessa auto ylemmäs, polkimien välistä näkyviin
+const V3 = new View3D($('#game3d'), { mobile: 'ontouchstart' in window || navigator.maxTouchPoints > 0, aa: !/"gfx":"low"/.test(localStorage.getItem('mm_opts') || '') }); // 3D-näkymä; V3.ok = false, jos laite ei tue WebGL:ää
 const fx = (...a) => (S.game?.v3 ? V3 : R).emit(...a); // hiukkaset käytössä olevaan näkymään
 const snd = new Sound();
 const TAU = Math.PI * 2;
@@ -28,10 +28,20 @@ const S = {
   wantColor: localStorage.getItem('mm_color') || null, demo: null, feed: [],
 };
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+if (isTouch) { V3.lift = 1.3; V3.touch = true; if (V3.ok) V3.resize(); } // puhelimessa auto ylemmäs, polkimien välistä näkyviin
 document.body.classList.toggle('touch', isTouch);
 
 // ---------------- asetukset ----------------
-const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high', assist: '0.5', cam: 'chase' };
+const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high', assist: '0.5', cam: 'chase', steer: 'pad', tiltSens: 5 };
+// Siirto suojattuun (https) osoitteeseen kallistusohjausta varten: nimi ja asetukset tulevat mukana osoitteessa
+if (location.hash.startsWith('#mm=')) try {
+  const h = JSON.parse(decodeURIComponent(location.hash.slice(4)));
+  history.replaceState(null, '', location.pathname);
+  if (h.name) { localStorage.setItem('mm_name', String(h.name).slice(0, 16)); sessionStorage.setItem('mm_autojoin', '1'); }
+  if (h.color) localStorage.setItem('mm_color', String(h.color));
+  if (h.opts && typeof h.opts === 'object') localStorage.setItem('mm_opts', JSON.stringify(h.opts));
+  S.wantColor = localStorage.getItem('mm_color');
+} catch {}
 let OPT = { ...OPT_DEF };
 try { OPT = { ...OPT_DEF, ...JSON.parse(localStorage.getItem('mm_opts') || '{}') }; } catch {}
 function applyOpts() {
@@ -42,8 +52,8 @@ function applyOpts() {
   R.setLow(OPT.gfx === 'low');
   V3.setLow(OPT.gfx === 'low');
   V3.mode = OPT.cam;
+  applySteer();
 }
-applyOpts();
 const vib = ms => { if (OPT.vibra && navigator.vibrate) try { navigator.vibrate(ms); } catch {} };
 function openSettings() {
   $('#settings').classList.remove('hidden');
@@ -51,7 +61,7 @@ function openSettings() {
   $('#set-name').value = S.profile?.name || $('#name').value;
   $('#rename-msg').textContent = '';
   for (const k of ['music', 'sfx', 'vibra', 'hints']) $('#opt-' + k).checked = !!OPT[k];
-  for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx', 'assist', 'cam']) $('#opt-' + k).value = OPT[k];
+  for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx', 'assist', 'cam', 'steer', 'tiltSens']) $('#opt-' + k).value = OPT[k];
   renderSetColors();
   fillSetQR();
   renderAdmin();
@@ -91,8 +101,10 @@ function renderSetColors() {
   });
 }
 for (const k of ['music', 'sfx', 'vibra', 'hints']) $('#opt-' + k).onchange = e => { OPT[k] = e.target.checked; applyOpts(); };
-for (const k of ['musicVol', 'sfxVol']) $('#opt-' + k).oninput = e => { OPT[k] = Number(e.target.value); applyOpts(); };
+for (const k of ['musicVol', 'sfxVol', 'tiltSens']) $('#opt-' + k).oninput = e => { OPT[k] = Number(e.target.value); applyOpts(); };
 for (const k of ['pedal', 'gfx', 'assist', 'cam']) $('#opt-' + k).onchange = e => { OPT[k] = e.target.value; applyOpts(); };
+$('#opt-steer').onchange = e => { OPT.steer = e.target.value; TILT.fail = ''; setSteer(0); applyOpts(); if (OPT.steer === 'tilt') enableTilt(); };
+$('#tilt-go').onclick = goSecure;
 $('#set-close').onclick = () => $('#settings').classList.add('hidden');
 $('#btn-rename').onclick = () => {
   const name = $('#set-name').value.trim();
@@ -120,11 +132,21 @@ function connect() {
   ws.onmessage = e => { try { onMsg(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   ws.onclose = () => {
     if (S.ws !== ws) return;
+    const was = S.id;
     S.ws = null; S.id = null; S.game = null;
     show('join');
-    $('#join-msg').textContent = 'Yhteys palvelimeen katkesi. Yritä liittyä uudelleen.';
+    $('#settings').classList.add('hidden');
+    if (was) S.retry = 8; // puhelimen lukitus tai WLAN-katkos: liitytään itsestään takaisin
+    $('#join-msg').textContent = S.retry > 0 ? 'Yhteys katkesi – yritetään uudelleen…' : 'Palvelimeen ei saatu yhteyttä. Onko peli käynnissä ja puhelin samassa WLANissa?';
+    retryJoin();
   };
 }
+function retryJoin() {
+  clearTimeout(S.retryT);
+  if (!(S.retry > 0)) return;
+  S.retryT = setTimeout(() => { if (S.ws || S.id || S.screen !== 'join') return; S.retry--; connect(); }, 1500);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.retry > 0) retryJoin(); });
 function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 const isHost = () => S.lobby && S.lobby.hostId === S.id;
 const bestOf = (P, st) => (st.view === '3d' ? P?.best3d : P?.best)?.[st.stage] || 0; // 3D:llä omat ennätykset
@@ -144,9 +166,10 @@ function onMsg(m) {
     case 'error':
       $('#join-msg').textContent = m.text;
       if (S.ws) { const w = S.ws; S.ws = null; w.close(); }
+      retryJoin(); // vanha yhteys voi vielä varata nimen hetken
       break;
     case 'welcome':
-      S.id = m.id; S.profile = m.profile; S.admin = !!m.admin;
+      S.id = m.id; S.profile = m.profile; S.admin = !!m.admin; S.retry = 0;
       initSpectator();
       $('#join-msg').textContent = '';
       show('lobby');
@@ -188,11 +211,18 @@ function onMsg(m) {
         if (id === S.id) continue;
         let b = S.ghostBuf.get(id);
         if (!b) S.ghostBuf.set(id, (b = []));
-        b.push({ t: now, s });
+        const p = S.parts.get(id);
+        if (!p) continue;
+        b.push({ t: now, s: unpack(p.vehicle, s) });
         if (b.length > 12) b.shift();
       }
       break;
     }
+    case 'bump': gotBump(m); break;
+    case 'out': finishRun('quit'); break; // peli oli taustalla liian kauan
+    case 'last': // muut ovat ulkona: palvelin päättää kierroksen
+      if (S.game?.car && !S.game.done) { toast('Muut ovat ulkona – kierros päättyy!', '#ffd54f', 1.8, true); S.game.lastT = 1.8; }
+      break;
     case 'results':
       showResults(m);
       break;
@@ -233,6 +263,8 @@ renderJoinColors();
 function join() {
   const name = $('#name').value.trim();
   if (!name) { $('#join-msg').textContent = 'Kirjoita nimesi'; return; }
+  if (S.ws) return; // yhdistetään jo
+  S.retry = 0;
   localStorage.setItem('mm_name', name);
   snd.init();
   goFullscreen();
@@ -433,7 +465,7 @@ $('#btn-back').onclick = () => show('lobby');
 function showResults(m) {
   const race = m.settings.mode === 'race';
   $('#res-title').textContent = `Tulokset – ${STAGES[m.settings.stage].name}, ${MODES[m.settings.mode]}${race ? ` ${m.settings.raceLen} m` : ''}`;
-  const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: 'maalissa', quit: 'luovutti', kesken: 'kesken' };
+  const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: 'maalissa', quit: 'luovutti', last: 'viimeinen ajossa', kesken: 'kesken' };
   $('#res-table').innerHTML = `<tr><th>#</th><th>Pelaaja</th><th>Ajoneuvo</th><th>${race ? 'Aika' : 'Matka'}</th><th></th><th>Kolikot</th></tr>` +
     m.results.map((r, i) => `<tr class="${r.id === S.id ? 'me' : ''}"><td>${['🥇', '🥈', '🥉'][i] || i + 1}</td>
       <td><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</td><td>${esc(VEHICLES[r.vehicle]?.name || '')}</td>
@@ -468,7 +500,7 @@ const KEYS3 = { ArrowUp: 'kGas', KeyW: 'kGas', ArrowDown: 'kBrake', KeyS: 'kBrak
 // Palvelinkone (läppäri) on oletuksena katsoja – valinta muistetaan, ja sen voi vaihtaa aulassa
 async function isServerMachine() {
   if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) return true;
-  try { return ((await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []).includes(location.origin); } catch { return false; }
+  try { return ((await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []).some(a => new URL(a).hostname === location.hostname); } catch { return false; }
 }
 async function initSpectator() {
   let pref = localStorage.getItem('mm_spect');
@@ -530,8 +562,76 @@ const PAD = $('#steer-pad'), KNOB = $('#steer-knob');
 function setSteer(v) {
   if (input.tSteer === v) return;
   input.tSteer = v;
-  KNOB.style.transform = `translateX(${v * PAD.clientWidth * 0.34}px)`;
+  if (steerMode() === 'pad') KNOB.style.transform = `translateX(${v * PAD.clientWidth * 0.34}px)`;
   syncInput();
+}
+// ---------- ohjaustavat: nuolet, ratti tai puhelimen kallistus ----------
+const WHEEL = $('#steer-wheel'), RIM = $('#steer-rim'), WHEEL_MAX = 100; // astetta ääriasentoon
+const wt = { id: null, last: 0, acc: 0 };
+function turnRim(deg, free) { RIM.style.transition = free ? 'transform .18s ease-out' : 'none'; RIM.style.transform = `rotate(${deg}deg)`; }
+// Rattia pyöritetään sormella: kierto lasketaan sormen kulmasta ratin keskipisteen ympäri, irrotus suoristaa
+function touchWheel(e) {
+  const r = WHEEL.getBoundingClientRect(), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+  if (!r.width) return false;
+  let t = null;
+  for (const q of e.touches) if (q.identifier === wt.id) t = q;
+  if (!t) {
+    if (wt.id !== null) { wt.id = null; wt.acc = 0; turnRim(0, true); setSteer(0); }
+    for (const q of e.touches) if (Math.hypot(q.clientX - cx, q.clientY - cy) < r.width * 0.68 && !hitPedal(q.clientX, q.clientY)) { t = q; break; }
+    if (!t) return false;
+    wt.id = t.identifier; wt.acc = 0; wt.last = Math.atan2(t.clientY - cy, t.clientX - cx);
+    return true;
+  }
+  const dx = t.clientX - cx, dy = t.clientY - cy;
+  if (Math.hypot(dx, dy) > r.width * 0.09) { // aivan keskellä kulma heittelisi
+    const a = Math.atan2(dy, dx);
+    let d = a - wt.last; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU;
+    wt.last = a; wt.acc = Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, wt.acc + d * 180 / Math.PI));
+  }
+  turnRim(wt.acc, false);
+  setSteer(Math.sign(wt.acc) * Math.max(0, Math.abs(wt.acc) - 3) / (WHEEL_MAX - 3));
+  return true;
+}
+// Kallistus: puhelinta käännetään kuin rattia. Lasketaan painovoiman suunnasta, joten toimii pystyssä ja kenossa.
+// Selaimet antavat asentotiedon vain suojatussa (https) osoitteessa.
+const TILT = { on: false, seen: 0, fail: '', v: 0, busy: false };
+const steerMode = () => (OPT.steer === 'tilt' && !TILT.on ? 'pad' : OPT.steer); // kunnes kallistus toimii, käytössä nuolet
+function applySteer() {
+  const m = steerMode();
+  for (const k of ['pad', 'wheel', 'tilt']) document.body.classList.toggle('st-' + k, k === m);
+  $('#tilt-box').classList.toggle('hidden', OPT.steer !== 'tilt');
+  $('#tilt-msg').textContent = TILT.on ? '✔ Kallistus toimii: käännä puhelinta kuin rattia.' : TILT.fail || 'Napauta ruutua, niin kallistus otetaan käyttöön.';
+  $('#tilt-go').classList.toggle('hidden', TILT.on || !TILT.fail || window.isSecureContext);
+}
+function onTilt(e) {
+  if (e.beta == null || e.gamma == null) return;
+  TILT.seen = performance.now();
+  if (!TILT.on) { TILT.on = true; TILT.fail = ''; setSteer(0); applySteer(); }
+  const b = e.beta * Math.PI / 180, c = e.gamma * Math.PI / 180, o = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180;
+  const up = -Math.cos(b) * Math.sin(c) * Math.cos(o) - Math.sin(b) * Math.sin(o); // ylöspäin-suunnan osuus ruudun oikealle
+  const deg = -Math.asin(Math.max(-1, Math.min(1, up))) * 180 / Math.PI, full = 40 - OPT.tiltSens * 3.2;
+  const v = Math.sign(deg) * Math.min(1, Math.max(0, Math.abs(deg) - 1.5) / (full - 1.5));
+  TILT.v += (v - TILT.v) * 0.4;
+  if (OPT.steer === 'tilt') setSteer(S.game?.t3 && S.screen === 'game' ? Math.round(TILT.v * 100) / 100 : 0);
+}
+async function enableTilt() {
+  if (TILT.on || TILT.busy) return;
+  TILT.busy = true;
+  try {
+    const D = window.DeviceOrientationEvent;
+    if (!D) TILT.fail = window.isSecureContext ? 'Tässä laitteessa ei ole kallistusanturia – käytössä nuolet.' : 'Selain sallii kallistuksen vain suojatussa osoitteessa. Siirry siihen alta: selain varoittaa varmenteesta, koska se on tehty tällä koneella. Valitse Lisäasetukset → Jatka (iPhone: Lisää tietoja → Avaa sivusto).';
+    else {
+      const denied = D.requestPermission && (await D.requestPermission()) !== 'granted'; // iPhone ja uudet Chromet kysyvät luvan
+      removeEventListener('deviceorientation', onTilt); addEventListener('deviceorientation', onTilt);
+      await new Promise(r => setTimeout(r, 1200));
+      if (!TILT.on) TILT.fail = denied ? 'Lupaa liiketietoihin ei annettu – käytössä nuolet. Salli liiketunnistimet selaimen sivuston asetuksista ja lataa sivu uudelleen.' : window.isSecureContext ? 'Laite ei anna kallistustietoa – käytössä nuolet.' : 'Selain sallii kallistuksen vain suojatussa osoitteessa. Siirry siihen alta: selain varoittaa varmenteesta, koska se on tehty tällä koneella. Valitse Lisäasetukset → Jatka (iPhone: Lisää tietoja → Avaa sivusto).';
+    }
+  } catch { /* lupa vaatii napautuksen: yritetään seuraavalla */ } finally { TILT.busy = false; applySteer(); }
+}
+document.addEventListener('click', () => { if (OPT.steer === 'tilt' && !TILT.on && !TILT.fail) enableTilt(); }, { capture: true });
+function goSecure() {
+  const d = { name: S.profile?.name || $('#name').value.trim(), color: S.wantColor, opts: OPT };
+  location.href = `https://${location.host}/#mm=${encodeURIComponent(JSON.stringify(d))}`;
 }
 function toggleCam() {
   OPT.cam = OPT.cam === 'fp' ? 'chase' : 'fp';
@@ -559,8 +659,9 @@ function touchPedals(e) {
     const v = (x - (pr.left + pr.right) / 2) / (pr.width * 0.36);
     steer = Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v) - 0.08)); onPad = true;
   }
-  setSteer(steer);
-  if (onPad && e.type !== 'touchend' && e.cancelable) for (const t of e.changedTouches) if (PAD.contains(t.target)) { e.preventDefault(); break; }
+  if (steerMode() === 'pad') setSteer(steer);
+  else if (steerMode() === 'wheel') onPad = touchWheel(e);
+  if (onPad && e.type !== 'touchend' && e.cancelable) for (const t of e.changedTouches) if (PAD.contains(t.target) || WHEEL.contains(t.target)) { e.preventDefault(); break; }
   if ((e.type === 'touchstart' || e.type === 'touchmove') && held.size && e.cancelable) {
     for (const t of e.changedTouches) if (hitPedal(t.clientX, t.clientY)) { e.preventDefault(); break; }
   }
@@ -572,7 +673,7 @@ for (const [el, key] of PEDALS) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, e => { if (e.pointerType !== 'touch') setPedal(key, false); });
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-const releaseAll = () => { input.kGas = input.kBrake = input.kLeft = input.kRight = false; setSteer(0); for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
+const releaseAll = () => { input.kGas = input.kBrake = input.kLeft = input.kRight = false; wt.id = null; wt.acc = 0; turnRim(0, true); setSteer(0); for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
 function togglePause() {
@@ -609,7 +710,7 @@ function drawQR(url) {
 async function joinAddrs() {
   let list = [];
   try { list = (await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []; } catch {}
-  const here = location.origin;
+  const here = location.origin.replace(/^https:/, 'http:'); // kavereille aina tavallinen osoite (ei varmennevaroitusta)
   if (!/^(localhost|127\.|\[::1\])/.test(location.hostname)) list = [here, ...list.filter(a => a !== here)];
   return list;
 }
@@ -653,7 +754,7 @@ function startGame(m, spectate) {
     if (t3) initLateral(car, dims(me.vehicle), gridZ(m.parts.indexOf(me), m.parts.length, T.road));
   }
   S.game = {
-    t3, v3: t3 && V3.ok,
+    t3, v3: t3 && V3.ok, pairs: new Map(), box: car && t3 ? carBox(me.vehicle, car.def, dims(me.vehicle)) : null,
     T, P, stage: STAGES[st.stage], settings: st, car, spectate: !car,
     vid: me?.vehicle, col: me?.color,
     countdown: spectate ? 0 : (m.countdown || 3), lastBeep: 4, time: 0,
@@ -665,6 +766,8 @@ function startGame(m, spectate) {
     best: bestOf(S.profile, st),
   };
   V3.particles = [];
+  if (S.game.v3) V3.prepare(m.parts.map(p => ({ vid: p.vehicle, col: p.color })));
+  R.setMax(isTouch ? (S.game.v3 ? 1.5 : 1.6) : 2); // puhelimen 3x-näytöllä täysi tarkkuus vain hidastaisi
   document.body.classList.toggle('m3d', t3);
   document.body.classList.toggle('driving', !!car);
   $('#btn-cam').classList.toggle('hidden', !S.game.v3);
@@ -692,8 +795,8 @@ function finishRun(reason) {
   flushCoins();
   send({ t: 'done', dist: g.maxX, reason });
   sendState();
-  const txt = { crash: g.lava ? 'Paloit laavaan!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit' }[reason];
-  toast(txt, reason === 'finish' ? '#ffd54f' : '#ff7043', 3, true);
+  const txt = { crash: g.lava ? 'Paloit laavaan!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Kierros päättyi' }[reason];
+  toast(txt, reason === 'finish' || reason === 'last' ? '#ffd54f' : '#ff7043', 3, true);
   if (reason === 'crash') snd.crash();
 }
 function flushCoins() {
@@ -704,8 +807,8 @@ function sendState() {
   const g = S.game;
   if (!g || !g.car) return;
   const s = g.car.pack();
-  s.push(Math.round(g.maxX), g.done ? 1 : 0);
-  if (g.t3) for (const v of [g.car.z, g.car.psi, g.car.roll]) s.push(Math.round(v * 1000) / 1000);
+  s.push(Math.round(g.maxX), g.done ? 1 : g.safeT > 0 ? 2 : 0);
+  if (g.t3) for (const v of [g.car.z, g.car.psi, g.car.roll, g.car.vx, g.car.vz]) s.push(Math.round(v * 1000) / 1000);
   send({ t: 'st', s, d: g.maxX });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
@@ -740,17 +843,44 @@ $('#btn-nitro').addEventListener('pointerdown', e => { e.preventDefault(); fireN
 function respawn() {
   const g = S.game, car = g.car;
   if (g.reviveX != null) { // turvakypärä: jatketaan samasta kohdasta, bensa säilyy
-    car.place(g.reviveX); g.reviveX = null; if (g.t3) { resetLateral(car, car.z * 0.6); V3.cut(); } g.combo = 1; g.airT = 0; g.airRot = 0;
+    car.place(g.reviveX); g.reviveX = null; if (g.t3) { resetLateral(car, car.z * 0.6); g.pairs.clear(); g.safeT = 1.6; V3.cut(); } g.combo = 1; g.airT = 0; g.airRot = 0;
     return;
   }
   const cp = Math.max(0, Math.floor((car.x - 5) / 100) * 100);
   car.place(g.T.safeX(cp + 3));
-  if (g.t3) { resetLateral(car); V3.cut(); }
+  if (g.t3) { resetLateral(car); g.pairs.clear(); g.safeT = 1.6; V3.cut(); }
   g.fuel = 1; g.combo = 1; g.airT = 0; g.airRot = 0; g.noFuelT = 0;
   toast('Takaisin tarkistuspisteelle', '#fff', 1.2);
 }
 
-function updateGame(dt) {
+// ---------- autojen törmäykset (3D) ----------
+function bumpFx(g, v, x, z, vx) {
+  snd.bump(Math.min(1, v / 9)); vib(Math.min(90, 15 + v * 9)); V3.bump(Math.min(0.8, v / 13));
+  if (g.v3) for (let i = 0; i < 4 + v; i++) V3.emit(x + (Math.random() - 0.5), g.car.y + Math.random() * 0.4, vx + (Math.random() - 0.5) * 9, 1 + Math.random() * 4, i & 1 ? '#ffd54f' : '#ffffff', 0.06, 0.35, z + (Math.random() - 0.5));
+}
+function collide(g, ghosts, dt) {
+  for (const gh of ghosts) {
+    if (gh.state.done || Math.abs(gh.state.x - g.car.x) > 20) continue;
+    let mem = g.pairs.get(gh.id);
+    if (!mem) g.pairs.set(gh.id, (mem = {}));
+    const h = contact(g.car, g.box, gh.state, carBox(gh.vid, VEHICLES[gh.vid], dims(gh.vid)), mem, dt), r = v => Math.round(v * 100) / 100;
+    if (!h) continue;
+    send({ t: 'bump', to: gh.id, vx: r(h.vx), vz: r(h.vz), psi: r(h.psi) });
+    bumpFx(g, h.v, h.x, h.z, g.car.vx);
+  }
+}
+function gotBump(m) { // toinen osui minuun: sama isku, ellei oma laite jo huomannut sitä
+  const g = S.game;
+  if (!g?.t3 || !g.car || g.done || g.respawnT > 0 || g.safeT > 0) return;
+  let mem = g.pairs.get(m.from);
+  if (!mem) g.pairs.set(m.from, (mem = {}));
+  if (mem.cool > 0) return;
+  mem.cool = 0.3;
+  addSpeed(g.car, m.vx, m.vz); g.car.psi += m.psi;
+  bumpFx(g, Math.abs(m.vx) + Math.abs(m.vz), g.car.x - Math.sign(m.vx) * 1.2, g.car.z - Math.sign(m.vz) * 0.9, g.car.vx);
+}
+
+function updateGame(dt, ghosts = []) {
   const g = S.game, car = g.car;
   g.time += dt;
   for (const t of g.toasts) t.life -= dt;
@@ -761,6 +891,7 @@ function updateGame(dt) {
     const c = Math.ceil(g.countdown);
     if (c !== g.lastBeep) { g.lastBeep = c; snd.beep(c <= 0); if (c <= 0) { toast('AJA!', '#7CFC00', 1, true); if (g.vid === 'juna') snd.whistle(); } }
   }
+  if (g.lastT > 0 && !g.done) { g.lastT -= dt; if (g.lastT <= 0) finishRun('last'); }
   const racing = g.countdown <= 0 && !g.done;
   const race = g.settings.mode === 'race';
   if (g.respawnT > 0) { g.respawnT -= dt; if (g.respawnT <= 0) respawn(); }
@@ -781,6 +912,8 @@ function updateGame(dt) {
   car.step(dt, gas, brake, air);
   if (g.t3) {
     stepLateral(car, dt, canDrive ? input.steer : 0, Number(OPT.assist));
+    g.safeT = Math.max(0, (g.safeT || 0) - dt);
+    if (racing && g.respawnT <= 0 && g.safeT <= 0) collide(g, ghosts, dt);
     V3.emitZ = car.z;
     if (car.wallHit > 1.5 && !(g.wallT > 0)) { g.wallT = 0.35; snd.land(Math.min(1, car.wallHit / 8)); vib(40); V3.bump(car.wallHit / 9); }
     g.wallT = Math.max(0, (g.wallT || 0) - dt);
@@ -947,7 +1080,7 @@ function unpack(vid, s) {
     for (let i = 0; i < td.wheels.length; i++, k += 3) t.wheels.push({ x: s[k], y: s[k + 1], rot: s[k + 2] });
     return t;
   });
-  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1, z: s[k + 2] || 0, psi: s[k + 3] || 0, roll: s[k + 4] || 0 };
+  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1, safe: s[k + 1] === 2, z: s[k + 2] || 0, psi: s[k + 3] || 0, roll: s[k + 4] || 0, vx: s[k + 5] || 0, vz: s[k + 6] || 0 };
 }
 const lerpBody = (A, B, t) => ({
   x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, a: A.a + (B.a - A.a) * t,
@@ -955,21 +1088,19 @@ const lerpBody = (A, B, t) => ({
 });
 const lerpAng = (a, b, t) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return a + d * t; };
 function ghostStates() {
-  const out = [];
-  const rt = performance.now() - 110;
+  const out = [], now = performance.now(), rt = now - 110, g = S.game;
   for (const [id, p] of S.parts) {
     if (id === S.id) continue;
     const b = S.ghostBuf.get(id);
     if (!b || !b.length) continue;
-    let s;
-    if (b.length === 1 || rt <= b[0].t) s = unpack(p.vehicle, b[0].s);
-    else {
-      let i = b.length - 2;
-      while (i > 0 && b[i].t > rt) i--;
-      const A = unpack(p.vehicle, b[i].s), B = unpack(p.vehicle, b[i + 1].s);
-      const t = Math.min(1, (rt - b[i].t) / Math.max(1, b[i + 1].t - b[i].t));
-      const mix = q => A[q] + (B[q] - A[q]) * t;
-      s = { ...lerpBody(A, B, t), d: B.d, done: B.done, z: mix('z'), psi: mix('psi'), roll: mix('roll'), trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
+    let i = Math.max(0, b.length - 2);
+    while (i > 0 && b[i].t > rt) i--;
+    const P = b[i], Q = b[i + 1] || P, A = P.s, B = Q.s, span = Math.max(1, Q.t - P.t), t = Math.max(0, Math.min(1, (rt - P.t) / span)), mix = q => A[q] + (B[q] - A[q]) * t;
+    const s = { ...lerpBody(A, B, t), d: B.d, done: B.done, safe: B.safe, z: mix('z'), psi: mix('psi'), roll: mix('roll'), vx: mix('vx'), vz: mix('vz'), trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
+    if (g?.t3 && !s.done) { // 3D: näytä auto siinä missä se on nyt, ei siinä missä se oli viesti lähtiessään
+      const f = Q === P ? 0 : 1000 / span;
+      s.vy = (B.y - A.y) * f; s.va = (B.a - A.a) * f;
+      if (Math.abs(B.x - A.x) < 8) advance(g.T, s, Math.min(0.3, (now - (P.t + (Q.t - P.t) * t)) / 1000 + 0.035), carBox(p.vehicle, VEHICLES[p.vehicle], dims(p.vehicle)).rest);
     }
     out.push({ id, vid: p.vehicle, col: p.color, name: p.name, state: s });
   }
@@ -992,14 +1123,19 @@ function updateCamera(dt, target, stage) {
 function hud(g, ghosts) {
   const ctx = R.ctx, W = R.W, H = R.H;
   R.screenTf();
+  S.hudDirty = true;
   if (g.v3) ctx.clearRect(0, 0, W, H); // 3D-kuva on omalla kankaallaan tämän alla
   const sc = Math.max(0.75, Math.min(1.3, Math.min(W, H * 1.8) / 900));
   const pad = 12 * sc;
   ctx.textBaseline = 'middle';
   const txt = (t, x, y, size, col = '#fff', align = 'left') => {
     ctx.font = `800 ${size * sc}px system-ui, sans-serif`; ctx.textAlign = align;
-    ctx.lineWidth = 4 * sc; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineJoin = 'round';
-    ctx.strokeText(t, x, y); ctx.fillStyle = col; ctx.fillText(t, x, y);
+    if ((g.v3 || isTouch) && size < 36) { // tumma reuna siirretyillä teksteillä: monta kertaa nopeampi kuin strokeText
+      const o = Math.max(1, size * sc * 0.07);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillText(t, x - o, y - o); ctx.fillText(t, x + o, y - o); ctx.fillText(t, x - o, y + o); ctx.fillText(t, x + o, y + o * 1.4);
+    } else { ctx.lineWidth = 4 * sc; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineJoin = 'round'; ctx.strokeText(t, x, y); }
+    ctx.fillStyle = col; ctx.fillText(t, x, y);
   };
   const coin = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = '#ffd54f'; ctx.fill(); ctx.lineWidth = r * 0.25; ctx.strokeStyle = '#c49000'; ctx.stroke(); };
 
@@ -1102,6 +1238,34 @@ function hud(g, ghosts) {
   if (OPT.hints && !isTouch && g.car && g.time < 8) txt(g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
 }
 
+// Pieni kuva omasta autosta maastoprofiiliin (piirretään kerran, sen jälkeen vain käännetään)
+function carIcon(vid, col, px) {
+  const key = `${vid}${col}${px | 0}`;
+  if (S.icon?.key === key) return S.icon.c;
+  const c = document.createElement('canvas'), q = c.getContext('2d');
+  c.width = Math.ceil(px * 8); c.height = Math.ceil(px * 6);
+  q.setTransform(px, 0, 0, -px, px * 4, px * 3);
+  drawVehicle(q, vid, col, restPose(vid), 1);
+  S.icon = { key, c };
+  return c;
+}
+// Nimilaput ovat omia elementtejään: selain liikuttaa niitä ilman uudelleenpiirtoa
+const NAMES = new Map();
+function nameTags(g, ghosts) {
+  const seen = new Set();
+  if (g?.v3 && S.screen === 'game') for (const gh of ghosts) {
+    const s = gh.state, p = V3.project(s.x, s.y + 1.9, s.z);
+    if (!p || p[2] > 160 || gh.name === g.watchName && !g.car) continue;
+    let n = NAMES.get(gh.id);
+    if (!n) { n = { el: document.createElement('div') }; n.el.className = 'tag'; $('#names').appendChild(n.el); NAMES.set(gh.id, n); }
+    if (n.name !== gh.name) { n.el.textContent = n.name = gh.name; }
+    const op = Math.round((s.done ? 0.5 : g.car && s.x < g.car.x + 1 ? 0.45 : 1) * Math.min(1, (170 - p[2]) / 40) * 20) / 20;
+    n.el.style.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0) translate(-50%,-50%) scale(${Math.max(0.6, Math.min(1.1, 17 / p[2])).toFixed(2)})`;
+    if (n.op !== op) n.el.style.opacity = n.op = op;
+    seen.add(gh.id);
+  }
+  for (const [id, n] of NAMES) if (!seen.has(id)) { n.el.remove(); NAMES.delete(id); }
+}
 // 3D-tilan lisät: nimet autojen päällä, takana tulijat, nopeus, maastoprofiili ja mutkavaroitus
 function hud3(g, ghosts, sc, pad, txt) {
   const ctx = R.ctx, W = R.W, H = R.H, car = g.car;
@@ -1110,14 +1274,7 @@ function hud3(g, ghosts, sc, pad, txt) {
     const s = gh.state;
     if (car && s.x < V3.cam.x + 1) { // jäi kameran taakse
       if (car.x - s.x < 60 && behind < 3) txt(`▼ ${gh.name} ${fmt(car.x - s.x)} m`, W / 2 + Math.max(-1, Math.min(1, (s.z - car.z) / 6)) * W * 0.14, H - pad - ((isTouch ? 24 : 100) + 16 * behind++) * sc, 12, gh.col, 'center');
-      continue;
     }
-    const p = V3.project(s.x, s.y + 1.9, s.z);
-    if (!p || p[2] > 160 || (!car && V3.inCar && gh.name === g.watchName)) continue;
-    const near = car && s.x < car.x + 1 ? 0.45 : 1;
-    ctx.globalAlpha = near * Math.min(1, (170 - p[2]) / 40);
-    txt(gh.name, p[0], p[1], Math.max(9, Math.min(17, 260 / p[2])), '#fff', 'center');
-    ctx.globalAlpha = 1;
   }
   if (!car) return;
   // maastoprofiili sivulta: mäet, hypyt ja oman auton asento
@@ -1133,9 +1290,8 @@ function hud3(g, ghosts, sc, pad, txt) {
   ctx.fillStyle = g.stage.colors.top; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
   if (g.stage.pits) { ctx.fillStyle = '#ff7a1a'; for (const p of T.pitsIn(car.x + x0, car.x + x0 + 60)) { const yl = Y(p.level); ctx.fillRect(X(p.a - car.x), yl, (p.b - p.a) * S, y + h - yl); } }
   for (const f of g.P.fuel) if (!f.taken && Math.abs(f.x - car.x - 20) < 32) { ctx.fillStyle = '#ff5a4a'; ctx.fillRect(X(f.x - car.x) - 2.5 * sc, Y(f.y) - 6 * sc, 5 * sc, 7 * sc); }
-  const K = S * 2.1; // auto piirretään suurennettuna, jotta asento näkyy
-  ctx.setTransform(R.dpr * K, 0, 0, -R.dpr * K, R.dpr * (X(0) - car.x * K), R.dpr * (Y(car.y) - 0.55 * K + car.y * K));
-  drawVehicle(ctx, g.vid, g.col, { x: car.x, y: car.y, a: car.a, wheels: car.wh }, 1);
+  const K = S * 2.1, ic = carIcon(g.vid, g.col, K * R.dpr); // auto suurennettuna, jotta asento näkyy
+  ctx.translate(X(0), Y(car.y) - 0.55 * K); ctx.rotate(-car.a); ctx.drawImage(ic, -4 * K, -3 * K, 8 * K, 6 * K);
   ctx.restore(); R.screenTf();
   // nopeus vasemmalla ja seuraava mutka oikealla puolella
   const vx = tch ? x + w + 10 * sc : x - 10 * sc, al = tch ? 'left' : 'right';
@@ -1159,14 +1315,18 @@ function draw3(world, dt) {
     if (++bad3 > 5) { V3.ok = false; if (S.game) S.game.v3 = false; $('#btn-cam').classList.add('hidden'); addFeed('3D-kuvassa oli vika – näytetään sivukuva'); }
   }
 }
+const clearHud = () => { if (S.hudDirty !== false) { S.hudDirty = false; R.wipe(); } };
 const show3d = on => { if (S.shown3d !== on) { S.shown3d = on; $('#game3d').classList.toggle('hidden', !on); } };
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = now - last, dt = Math.min(0.1, raw / 1000);
   last = now;
   const g = S.game;
   if (g && (S.screen === 'game' || S.screen === 'results')) {
-    updateGame(dt);
     const ghosts = ghostStates();
+    // hitaallakin laitteella aika kulkee oikein: pitkä kehys lasketaan useassa osassa
+    for (let n = Math.max(1, Math.ceil(dt / 0.034)), i = 0; i < n && S.game === g; i++) updateGame(dt / n, ghosts);
+    if (S.game !== g) { requestAnimationFrame(frame); return; }
+    if (g.v3 && S.screen === 'game') V3.tick(raw);
     let target = null;
     if (g.car) target = { x: g.car.x, y: g.car.y, vx: g.car.vx, vy: g.car.vy };
     else {
@@ -1200,9 +1360,12 @@ function frame(now) {
         world.fly = 10;
       } else g.P.gen(car.x + 200);
       draw3(world, dt);
-    } else R.draw(world, dt);
-    if (S.screen === 'game') hud(g, ghosts);
-    else if (g.v3) R.wipe();
+    } else { R.draw(world, dt); S.hudDirty = true; }
+    nameTags(g, ghosts);
+    if (S.screen === 'game') { // 3D: mittaristo 30 kertaa sekunnissa riittää
+      g.hudT = (g.hudT || 0) - raw;
+      if (!g.v3 || g.hudT <= 0) { g.hudT = Math.max(0, g.hudT + 32); hud(g, ghosts); }
+    } else if (g.v3) clearHud();
   } else {
     snd.engine(false, 0, 0);
     // taustanäkymä valikoissa
@@ -1212,19 +1375,22 @@ function frame(now) {
     const d = S.demo;
     d.t += dt;
     show3d(v3);
+    nameTags(null, []);
     if (v3) { // valikoiden takana lennetään 3D-rataa pitkin
-      R.wipe();
-      draw3({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [], fly: 20 + d.t * 9 }, dt);
+      clearHud();
+      if (isTouch && (S.half = !S.half)) { d.skip = dt; requestAnimationFrame(frame); return; } // puhelimessa 30 k/s: säästää akkua ja lämpöä
+      draw3({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [], fly: 20 + d.t * 9 }, dt + (d.skip || 0)); d.skip = 0;
       requestAnimationFrame(frame);
       return;
     }
     const x = 20 + d.t * 4;
     R.cam.s = R.baseScale(STAGES[stId]) * 0.8;
     R.cam.x = x; R.cam.y += ((d.T.height(x) + 5) - R.cam.y) * Math.min(1, dt * 2);
-    R.draw({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [] }, dt);
+    R.draw({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [] }, dt); S.hudDirty = true;
   }
   requestAnimationFrame(frame);
 }
+applyOpts();
 requestAnimationFrame(frame);
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) snd.engine(false, 0, 0); });

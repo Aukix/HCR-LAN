@@ -1,5 +1,7 @@
 // Mäkimestari LAN – palvelin. Käynnistys: node server.js  (portti: PORT-ympäristömuuttuja, oletus 8080)
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,6 +11,7 @@ import {
   VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
+import { getCert } from './cert.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -17,19 +20,28 @@ const PROFILE_FILE = path.join(DATA_DIR, 'profiles.json');
 const PORT = Number(process.env.PORT) || 8080;
 
 // ---------- profiilit ----------
-let profiles = {};
-try { profiles = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8')); } catch { profiles = {}; }
-let saveTimer = null;
-function saveProfiles() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(PROFILE_FILE + '.tmp', JSON.stringify(profiles, null, 1));
-      fs.renameSync(PROFILE_FILE + '.tmp', PROFILE_FILE);
-    } catch (e) { console.error('Profiilien tallennus epäonnistui:', e.message); }
-  }, 300);
+const own = (o, k) => (typeof k === 'string' || typeof k === 'number') && Object.hasOwn(o, k); // ei perittyjä avaimia ("constructor")
+let profiles = Object.create(null);
+if (fs.existsSync(PROFILE_FILE)) {
+  try { Object.assign(profiles, JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8'))); } catch (e) {
+    // rikkinäistä tiedostoa ei kirjoiteta yli: se jää talteen viereen
+    const bak = `${PROFILE_FILE}.viallinen-${Date.now()}`;
+    try { fs.copyFileSync(PROFILE_FILE, bak); } catch {}
+    console.error(`Profiilitiedosto on viallinen (${e.message}). Kopio: ${bak}`);
+  }
 }
+let saveTimer = null;
+function writeProfiles() {
+  clearTimeout(saveTimer); saveTimer = null;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PROFILE_FILE + '.tmp', JSON.stringify(profiles, null, 1));
+    fs.renameSync(PROFILE_FILE + '.tmp', PROFILE_FILE);
+  } catch (e) { console.error('Profiilien tallennus epäonnistui:', e.message); }
+}
+function saveProfiles() { saveTimer ||= setTimeout(writeProfiles, 300); }
+// ikkunan sulkeminen tai Ctrl+C heti kierroksen jälkeen ei hukkaa kolikoita
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (saveTimer) writeProfiles(); process.exit(0); });
 function getProfile(name) {
   const key = name.toLowerCase();
   if (!profiles[key]) profiles[key] = { name, coins: 0, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, color: null };
@@ -39,7 +51,7 @@ function getProfile(name) {
   p.best3d ||= {};  // 3D-tilan ennätykset erikseen (rata on eri kuin sivukuvassa)
   p.items ||= {};   // lisävarusteet: kulutustavarat (kpl)
   p.gear ||= [];    // lisävarusteet: pysyvät
-  p.owned = p.owned.filter(v => VEHICLES[v]);
+  p.owned = p.owned.filter(v => own(VEHICLES, v));
   if (!p.owned.includes('maasturi')) p.owned.unshift('maasturi');
   if (!VEHICLES[p.selected] || !p.owned.includes(p.selected)) p.selected = 'maasturi';
   return p;
@@ -50,8 +62,10 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
-const server = http.createServer((req, res) => {
-  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+function onRequest(req, res) {
+  let url;
+  try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { url = '\0'; }
+  if (url.includes('\0')) { res.writeHead(400); return res.end(); } // virheellinen osoite ei saa kaataa palvelinta
   if (url === '/') url = '/index.html';
   // Ylläpito (vain palvelinkoneelta): /api/admin/coins?name=Aulis&add=5000
   if (url === '/api/admin/coins') {
@@ -73,23 +87,28 @@ const server = http.createServer((req, res) => {
   }
   if (url === '/api/addr') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
-    return res.end(JSON.stringify({ addresses: lanAddresses() }));
+    return res.end(JSON.stringify({ addresses: lanAddresses(), secure: !!secure }));
   }
   const file = path.normalize(path.join(PUBLIC, url));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('Ei löydy'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end('Ei löydy'); }
+    const head = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"` };
+    if (req.headers['if-none-match'] === head.ETag) { res.writeHead(304, head); return res.end(); } // puhelin lataa vain muuttuneet
+    fs.readFile(file, (e, data) => {
+      if (e) { res.writeHead(500); return res.end(); }
+      res.writeHead(200, head); res.end(data);
+    });
   });
-});
+}
+const server = http.createServer(onRequest);
 
 // ---------- minimaalinen WebSocket ----------
 class WsConn {
   constructor(socket) {
-    this.sock = socket; this.buf = Buffer.alloc(0); this.frags = []; this.fragOp = 0; this.open = true;
+    this.sock = socket; this.seen = Date.now(); this.ip = socket.remoteAddress; this.buf = Buffer.alloc(0); this.frags = []; this.fragOp = 0; this.open = true;
     this.onmessage = () => {}; this.onclose = () => {};
-    socket.on('data', d => { this.buf = Buffer.concat([this.buf, d]); try { this.parse(); } catch { this.close(); } });
+    socket.on('data', d => { this.seen = Date.now(); this.buf = Buffer.concat([this.buf, d]); try { this.parse(); } catch { this.close(); } });
     socket.on('close', () => this.closed());
     socket.on('end', () => this.closed());
     socket.on('error', () => this.closed());
@@ -116,7 +135,7 @@ class WsConn {
       this.frags.push(payload);
       if (fin) {
         const msg = Buffer.concat(this.frags); this.frags = [];
-        if (this.fragOp === 1) this.onmessage(msg.toString('utf8'));
+        if (this.fragOp === 1) try { this.onmessage(msg.toString('utf8')); } catch (e) { console.error('Virhe viestin käsittelyssä:', e); }
       }
     }
   }
@@ -132,14 +151,16 @@ class WsConn {
   close() { try { this.sock.destroy(); } catch {} this.closed(); }
 }
 
-server.on('upgrade', (req, socket) => {
+const onUpgrade = (req, socket) => {
+  socket.on('error', () => {});
   const key = req.headers['sec-websocket-key'];
   if (!key || String(req.headers.upgrade).toLowerCase() !== 'websocket') return socket.destroy();
   const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
   onConnect(new WsConn(socket), isLocal(req.socket.remoteAddress));
-});
+};
+server.on('upgrade', onUpgrade);
 
 // Onko yhteys tältä samalta koneelta (palvelinkone = aina isäntä)
 function isLocal(addr) {
@@ -246,10 +267,41 @@ function startRound() {
   broadcast(lobbyState());
 }
 
+// Oma ennätys talteen (vain Pisin matka)
+function saveBest(p) {
+  const st = room.settings.stage, is3d = room.settings.view === '3d', best = is3d ? p.profile.best3d : p.profile.best;
+  if (room.settings.mode !== 'distance' || p.dist <= (best[st] || 0)) return;
+  best[st] = Math.round(p.dist);
+  feed(`${p.name} teki uuden ennätyksen: ${Math.round(p.dist)} m (${STAGES[st].name}${is3d ? ', 3D' : ''})!`);
+}
+function finishPlayer(p, dist, reason) {
+  p.done = true;
+  p.dist = Math.max(p.dist, Math.min(1e6, Number(dist) || 0));
+  p.reason = reason;
+  if (reason === 'finish') p.time = Math.max(0, (Date.now() - room.startedAt) / 1000);
+  saveBest(p); saveProfiles();
+  const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: `maalissa ${p.time?.toFixed(1)} s`, quit: 'luovutti', last: 'viimeisenä ajossa' }[reason];
+  feed(`${p.name} – ${why} (${Math.round(p.dist)} m)`);
+  checkLast(); checkRoundEnd();
+  broadcast(lobbyState());
+}
+// Pisin matka: kun kaikki muut ovat ulkona, kierros päättyy – viimeinen ei voi ajaa ja kerätä kolikoita loputtomiin.
+// Kuljettajan laite lähettää ensin viimeiset kolikot ja matkan; jos se ei vastaa, palvelin päättää itse.
+function checkLast() {
+  if (room.phase !== 'running' || room.settings.mode !== 'distance' || room.parts.length < 2) return;
+  const left = room.parts.map(id => players.get(id)).filter(p => p && !p.done);
+  if (left.length !== 1 || left[0].lastCall === room.round) return;
+  const p = left[0], round = room.round;
+  p.lastCall = round;
+  p.ws.send({ t: 'last' });
+  setTimeout(() => { if (room.phase === 'running' && room.round === round && !p.done && players.has(p.id)) finishPlayer(p, p.dist, 'last'); }, 5000);
+}
+
 function checkRoundEnd(force = false) {
   if (room.phase !== 'running') return;
   const active = room.parts.map(id => players.get(id)).filter(Boolean);
   if (!force && active.some(p => !p.done)) return;
+  for (const p of active) if (!p.done) saveBest(p); // isäntä lopetti kesken: ajettu matka lasketaan silti
   const race = room.settings.mode === 'race';
   const list = active.map(p => ({
     id: p.id, name: p.name, color: p.color, vehicle: vehOf(p),
@@ -313,7 +365,7 @@ function onConnect(ws, local = false) {
     room.parts = room.parts.filter(id => id !== p.id);
     if (room.phase === 'running' && room.parts.length === 0) { room.phase = 'lobby'; }
     feed(`${p.name} poistui pelistä`);
-    checkRoundEnd();
+    checkLast(); checkRoundEnd();
     broadcast(lobbyState());
   };
 
@@ -323,8 +375,12 @@ function onConnect(ws, local = false) {
     const isHost = room.hostId === p.id;
 
     if (m.t === 'hello') {
+      if (p.name) return; // on jo mukana
       const name = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 16);
       if (!name) return ws.send({ t: 'error', text: 'Anna nimi' });
+      // sama puhelin palaa katkoksen jälkeen: vanha, hiljentynyt yhteys väistyy
+      const old = [...players.values()].find(q => q !== p && q.name && q.name.toLowerCase() === name.toLowerCase());
+      if (old && old.ws.ip === ws.ip && Date.now() - old.ws.seen > 7000) old.ws.close();
       if ([...players.values()].some(q => q !== p && q.name && q.name.toLowerCase() === name.toLowerCase())) {
         return ws.send({ t: 'error', text: 'Nimi on jo käytössä tässä pelissä' });
       }
@@ -383,9 +439,9 @@ function onConnect(ws, local = false) {
         }
         break;
       case 'vehicle':
-        if (VEHICLES[m.v] && p.profile.owned.includes(m.v)) {
+        if (own(VEHICLES, m.v) && p.profile.owned.includes(m.v)) {
           p.profile.selected = m.v; p.freeVeh = null; saveProfiles(); sendProfile(p); broadcast(lobbyState());
-        } else if (VEHICLES[m.v] && room.settings.upgrades === 'max') {
+        } else if (own(VEHICLES, m.v) && room.settings.upgrades === 'max') {
           p.freeVeh = m.v; sendProfile(p); broadcast(lobbyState());
         }
         break;
@@ -410,7 +466,7 @@ function onConnect(ws, local = false) {
       }
       case 'sell': { // myynti puoleen ostohintaan; vakioautoa (maasturi) ei voi myydä
         const pr = p.profile, v = m.v;
-        if (!VEHICLES[v] || v === 'maasturi' || !pr.owned.includes(v)) break;
+        if (!own(VEHICLES, v) || v === 'maasturi' || !pr.owned.includes(v)) break;
         const refund = Math.floor(VEHICLES[v].price / 2);
         pr.owned = pr.owned.filter(x => x !== v);
         delete pr.upg[v];
@@ -423,7 +479,7 @@ function onConnect(ws, local = false) {
       }
       case 'buy': {
         const pr = p.profile;
-        if (m.kind === 'vehicle' && VEHICLES[m.v] && !pr.owned.includes(m.v)) {
+        if (m.kind === 'vehicle' && own(VEHICLES, m.v) && !pr.owned.includes(m.v)) {
           const cost = VEHICLES[m.v].price;
           if (pr.coins >= cost) { pr.coins -= cost; pr.owned.push(m.v); pr.selected = m.v; p.freeVeh = null; }
         } else if (m.kind === 'acc') {
@@ -431,7 +487,7 @@ function onConnect(ws, local = false) {
           if (!a || pr.coins < a.price) { /* ei rahaa */ }
           else if (a.kind === 'item' && (pr.items[a.id] || 0) < a.max) { pr.coins -= a.price; pr.items[a.id] = (pr.items[a.id] || 0) + 1; }
           else if (a.kind === 'gear' && !pr.gear.includes(a.id)) { pr.coins -= a.price; pr.gear.push(a.id); }
-        } else if (m.kind === 'upg' && VEHICLES[m.v] && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
+        } else if (m.kind === 'upg' && own(VEHICLES, m.v) && pr.owned.includes(m.v) && UPGRADES.some(u => u.id === m.stat)) {
           const lv = (pr.upg[m.v] ||= {});
           const cur = lv[m.stat] || 0;
           if (cur < MAX_LVL) {
@@ -444,11 +500,11 @@ function onConnect(ws, local = false) {
       }
       case 'settings':
         if (!isHost || room.phase === 'running') break;
-        if (STAGES[m.stage]) room.settings.stage = m.stage;
-        if (MODES[m.mode]) room.settings.mode = m.mode;
-        if (VIEWS[m.view]) room.settings.view = m.view;
+        if (own(STAGES, m.stage)) room.settings.stage = m.stage;
+        if (own(MODES, m.mode)) room.settings.mode = m.mode;
+        if (own(VIEWS, m.view)) room.settings.view = m.view;
         if (RACE_LENGTHS.includes(Number(m.raceLen))) room.settings.raceLen = Number(m.raceLen);
-        if (UPGRADE_RULES[m.upgrades]) room.settings.upgrades = m.upgrades;
+        if (own(UPGRADE_RULES, m.upgrades)) room.settings.upgrades = m.upgrades;
         broadcast(lobbyState());
         break;
       case 'start':
@@ -467,11 +523,22 @@ function onConnect(ws, local = false) {
         if (isHost && room.phase === 'running') checkRoundEnd(true);
         break;
       case 'st':
-        if (room.phase === 'running' && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40) {
-          p.state = m.s;
-          if (!p.done && typeof m.s[0] === 'number') p.dist = Math.max(p.dist, Number(m.d) || 0);
+        if (room.phase === 'running' && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40 && m.s.every(Number.isFinite)) {
+          p.state = m.s; p.stAt = Date.now();
+          if (!p.done) p.dist = Math.max(p.dist, Math.min(1e6, Number(m.d) || 0));
         }
         break;
+      case 'bump': { // tönäisy: välitetään sille, johon osuttiin (vain lähekkäin olevien ajajien kesken)
+        const q = players.get(Number(m.to));
+        if (room.phase !== 'running' || room.settings.view !== '3d' || !q || q === p || p.done || q.done || !room.parts.includes(p.id) || !room.parts.includes(q.id)) break;
+        if (!p.state || !q.state || Math.abs(p.state[0] - q.state[0]) > 25) break;
+        const now = Date.now(), last = (p.bumps ||= new Map());
+        if (now - (last.get(q.id) || 0) < 150) break;
+        last.set(q.id, now);
+        const lim = (v, a) => Math.max(-a, Math.min(a, Number(v) || 0));
+        q.ws.send({ t: 'bump', from: p.id, vx: lim(m.vx, 14), vz: lim(m.vz, 14), psi: lim(m.psi, 0.6) });
+        break;
+      }
       case 'ev':
         if (typeof m.text === 'string') feed(`${p.name}: ${m.text.slice(0, 60)}`);
         break;
@@ -482,20 +549,7 @@ function onConnect(ws, local = false) {
       }
       case 'done': {
         if (room.phase !== 'running' || !room.parts.includes(p.id) || p.done) break;
-        p.done = true;
-        p.dist = Math.max(p.dist, Number(m.dist) || 0);
-        p.reason = ['crash', 'fuel', 'finish', 'quit'].includes(m.reason) ? m.reason : 'quit';
-        if (p.reason === 'finish') p.time = Math.max(0, (Date.now() - room.startedAt) / 1000);
-        const st = room.settings.stage, is3d = room.settings.view === '3d', best = is3d ? p.profile.best3d : p.profile.best;
-        if (room.settings.mode === 'distance' && p.dist > (best[st] || 0)) {
-          best[st] = Math.round(p.dist);
-          feed(`${p.name} teki uuden ennätyksen: ${Math.round(p.dist)} m (${STAGES[st].name}${is3d ? ', 3D' : ''})!`);
-        }
-        saveProfiles();
-        const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: `maalissa ${p.time?.toFixed(1)} s`, quit: 'luovutti' }[p.reason];
-        feed(`${p.name} – ${why} (${Math.round(p.dist)} m)`);
-        checkRoundEnd();
-        broadcast(lobbyState());
+        finishPlayer(p, m.dist, ['crash', 'fuel', 'finish', 'quit'].includes(m.reason) || (m.reason === 'last' && p.lastCall === room.round) ? m.reason : 'quit');
         break;
       }
     }
@@ -507,10 +561,41 @@ setInterval(() => {
   if (room.phase !== 'running') return;
   const snap = [];
   for (const id of room.parts) { const p = players.get(id); if (p && p.state) snap.push([id, p.state]); }
-  if (snap.length) broadcast({ t: 'snap', p: snap });
+  if (!snap.length) return;
+  const msg = Buffer.from(JSON.stringify({ t: 'snap', p: snap }));
+  // ruuhkautuneelle puhelimelle ei kasata vanhoja sijainteja jonoon
+  for (const p of players.values()) if (p.name && p.ws.sock.writableLength < 32768) p.ws.sendRaw(0x81, msg);
 }, 50);
+// Elossaolo: WLANista kadonnut tai lukittu puhelin poistetaan 20 s:n hiljaisuuden jälkeen, ettei kierros jää odottamaan sitä
+setInterval(() => {
+  const now = Date.now();
+  for (const p of [...players.values()]) if (now - p.ws.seen > 20000) p.ws.close(); else p.ws.sendRaw(0x89, Buffer.alloc(0));
+  // puhelin lukittu tai peli taustalla kesken kierroksen: 25 s ilman ajotietoja = luovutus, muut pääsevät jatkamaan
+  if (room.phase === 'running') for (const id of [...room.parts]) {
+    const p = players.get(id);
+    if (p && !p.done && now - Math.max(p.stAt || 0, room.startedAt) > 25000) { p.ws.send({ t: 'out' }); finishPlayer(p, p.dist, 'quit'); }
+  }
+}, 5000);
 
-server.listen(PORT, '0.0.0.0', () => {
+// http ja https samassa portissa: TLS-yhteys alkaa aina tavulla 22. Kaverit käyttävät tavallista osoitetta,
+// https on vain kallistusohjausta varten.
+let secure = null;
+try {
+  const { cert, key } = getCert(DATA_DIR, lanAddresses().map(a => new URL(a).hostname));
+  secure = https.createServer({ cert, key }, onRequest);
+  secure.on('upgrade', onUpgrade); secure.on('tlsClientError', () => {});
+} catch (e) { console.error('https ei käytössä:', e.message); }
+const mux = net.createServer(sock => {
+  sock.on('error', () => {});
+  const first = () => {
+    const d = sock.read(1);
+    if (d === null) { if (!sock.destroyed && !sock.readableEnded) sock.once('readable', first); return; }
+    sock.unshift(d);
+    if (d[0] !== 22) server.emit('connection', sock); else if (secure) secure.emit('connection', sock); else sock.destroy();
+  };
+  first();
+});
+mux.listen(PORT, '0.0.0.0', () => {
   console.log('\n  ===  MÄKIMESTARI LAN  ===\n');
   console.log(`  Tällä koneella:   http://localhost:${PORT}`);
   const addrs = lanAddresses();
@@ -521,7 +606,7 @@ server.listen(PORT, '0.0.0.0', () => {
   }
   console.log('\n  Sulje palvelin painamalla Ctrl+C.\n');
 });
-server.on('error', e => {
+mux.on('error', e => {
   if (e.code === 'EADDRINUSE') console.error(`Portti ${PORT} on jo käytössä. Onko peli jo käynnissä toisessa ikkunassa?`);
   else console.error(e);
   process.exit(1);

@@ -47,9 +47,10 @@ export class Renderer {
     this.resize();
     addEventListener('resize', () => this.resize());
   }
+  setMax(v) { if (this.maxDpr !== v) { this.maxDpr = v; this.resize(); } } // 3D:ssä tämä kangas on vain mittaristo
   setLow(v) { if (this.low !== v) { this.low = v; this.resize(); } }
   resize() {
-    this.dpr = this.low ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = this.low ? 1 : Math.min(window.devicePixelRatio || 1, this.maxDpr || 2);
     this.W = innerWidth; this.H = innerHeight;
     this.c.width = Math.round(this.W * this.dpr); this.c.height = Math.round(this.H * this.dpr);
     this.c.style.width = this.W + 'px'; this.c.style.height = this.H + 'px';

@@ -12,18 +12,31 @@ export const tint = (c, a) => rgb(c).map(v => (a < 0 ? v * (1 + a) : v + (1 - v)
 export const mix = (a, b, t) => { a = rgb(a); b = rgb(b); return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t); };
 
 // ---------- matriisit (sarakkeittain, 4×4) ----------
+// Tulokset tulevat kierrätettävästä renkaasta: ei roskienkeruuta kesken ajon. Talteen jäävä matriisi pitää kopioida.
+const RING = Array.from({ length: 1024 }, () => new Float32Array(16));
+let ri = 0;
+const m4 = () => RING[(ri = (ri + 1) & 1023)];
+function set(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) {
+  const q = m4();
+  q[0] = a; q[1] = b; q[2] = c; q[3] = d; q[4] = e; q[5] = f; q[6] = g; q[7] = h; q[8] = i; q[9] = j; q[10] = k; q[11] = l; q[12] = m; q[13] = n; q[14] = o; q[15] = p;
+  return q;
+}
 export function mul(a, b) {
-  const o = new Float32Array(16);
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  const o = m4();
+  for (let c = 0; c < 16; c += 4) {
+    const x = b[c], y = b[c + 1], z = b[c + 2], w = b[c + 3];
+    o[c] = a[0] * x + a[4] * y + a[8] * z + a[12] * w; o[c + 1] = a[1] * x + a[5] * y + a[9] * z + a[13] * w;
+    o[c + 2] = a[2] * x + a[6] * y + a[10] * z + a[14] * w; o[c + 3] = a[3] * x + a[7] * y + a[11] * z + a[15] * w;
+  }
   return o;
 }
-export const T4 = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
-export const S4 = (x, y = x, z = x) => new Float32Array([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]);
+export const T4 = (x, y, z) => set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1);
+export const S4 = (x, y = x, z = x) => set(x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1);
 // yaw: eteenpäin (x) kääntyy oikealle (z), pitch: keula ylös, roll: kallistus oikealle
-export const yaw = h => { const c = Math.cos(h), s = Math.sin(h); return new Float32Array([c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]); };
-export const pitch = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); };
-export const roll = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); };
-export const chain = (...m) => m.reduce(mul);
+export const yaw = h => { const c = Math.cos(h), s = Math.sin(h); return set(c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1); };
+export const pitch = a => { const c = Math.cos(a), s = Math.sin(a); return set(c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1); };
+export const roll = a => { const c = Math.cos(a), s = Math.sin(a); return set(1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1); };
+export function chain(a, ...m) { for (const b of m) a = mul(a, b); return a; }
 export function perspective(fovy, asp, n, f) {
   const t = 1 / Math.tan(fovy / 2);
   return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, (2 * f * n) / (n - f), 0]);
@@ -36,7 +49,7 @@ const TAU = Math.PI * 2;
 export class Geo {
   constructor() { this.v = []; this.m = null; }
   // Siirto + kierto seuraaville muodoille
-  at(x = 0, y = 0, z = 0, h = 0, s = 1, p = 0, r = 0) { this.m = chain(T4(x, y, z), yaw(h), pitch(p), roll(r), S4(s)); return this; }
+  at(x = 0, y = 0, z = 0, h = 0, s = 1, p = 0, r = 0) { this.m = chain(T4(x, y, z), yaw(h), pitch(p), roll(r), S4(s)).slice(); return this; }
   mat(m) { this.m = m; return this; }
   p(a) {
     const m = this.m;
@@ -135,9 +148,34 @@ function triangulate(p) {
   return out;
 }
 
+// ---------- pakkaus puskureiksi (toimii myös taustasäikeessä) ----------
+// Geo → paikka 3f, normaali+materiaali 4b, väri 4ub = 20 tavua
+export function packGeo(geo) {
+  const v = geo.v, n = v.length / 11, buf = new ArrayBuffer(n * 20), f = new Float32Array(buf), b = new Int8Array(buf), u = new Uint8ClampedArray(buf);
+  for (let i = 0; i < n; i++) {
+    const s = i * 11, o = i * 20;
+    f[i * 5] = v[s]; f[i * 5 + 1] = v[s + 1]; f[i * 5 + 2] = v[s + 2];
+    b[o + 12] = v[s + 3] * 127; b[o + 13] = v[s + 4] * 127; b[o + 14] = v[s + 5] * 127; b[o + 15] = v[s + 6];
+    u[o + 16] = v[s + 7] * 255; u[o + 17] = v[s + 8] * 255; u[o + 18] = v[s + 9] * 255; u[o + 19] = v[s + 10] * 255;
+  }
+  return buf;
+}
+// Maanpinta: samat + uv (matka, sivusiirto) = 28 tavua
+export function packGround(verts) {
+  const n = verts.length / 12, buf = new ArrayBuffer(n * 28), f = new Float32Array(buf), b = new Int8Array(buf), u = new Uint8ClampedArray(buf);
+  for (let i = 0; i < n; i++) {
+    const s = i * 12, o = i * 28;
+    for (let k = 0; k < 3; k++) { f[i * 7 + k] = verts[s + k]; b[o + 12 + k] = verts[s + 3 + k] * 127; }
+    for (let k = 0; k < 4; k++) u[o + 16 + k] = verts[s + 6 + k] * 255;
+    f[i * 7 + 5] = verts[s + 10]; f[i * 7 + 6] = verts[s + 11];
+  }
+  return buf;
+}
+
 // ---------- varjostimet ----------
+// Valot ja sumu lasketaan kärkipisteissä – pikselityö (puhelimen pullonkaula) jää mahdollisimman pieneksi.
 const LIGHT = `
-uniform vec3 uSun, uSunCol, uAmbS, uAmbG, uFog; uniform vec2 uFogR; uniform float uAlpha, uT;
+uniform vec3 uSun, uSunCol, uAmbS, uAmbG, uFog; uniform vec2 uFogR;
 #ifdef NIGHT
 uniform vec4 uHL[3]; uniform vec3 uHD[3]; uniform vec4 uPL[4];
 #endif
@@ -145,98 +183,104 @@ vec3 lightAt(vec3 N, vec3 P){
   vec3 L = mix(uAmbG, uAmbS, N.y*.5+.5) + uSunCol*max(dot(N,uSun),0.);
 #ifdef NIGHT
   for(int i=0;i<3;i++){ vec3 q=P-uHL[i].xyz; float l=length(q)+.001; vec3 d=q/l;
-    L += vec3(1.,.95,.8)*uHL[i].w*smoothstep(.80,.985,dot(d,uHD[i]))*(max(dot(N,-d),0.)*.7+.45)*1.5/(1.+l*l*.0014)*smoothstep(95.,45.,l); }
+    L += vec3(1.,.95,.8)*uHL[i].w*smoothstep(.78,.985,dot(d,uHD[i]))*(max(dot(N,-d),0.)*.7+.45)*1.5/(1.+l*l*.0014)*smoothstep(95.,45.,l); }
   for(int i=0;i<4;i++){ vec3 q=uPL[i].xyz-P; float l=length(q)+.001; float a=max(0.,1.-l/max(uPL[i].w,.001)); L += vec3(1.,.74,.42)*a*a*(.35+.85*max(dot(N,q/l),0.))*1.5; }
 #endif
   return L;
 }
-vec3 fogged(vec3 c, float d){ float f=smoothstep(uFogR.x,uFogR.y,d); return mix(c,uFog,f); }`;
+float fogAt(float d){ return smoothstep(uFogR.x,uFogR.y,d); }`;
 
-const OBJ_VS = `attribute vec3 aP; attribute vec4 aN, aC; uniform mat4 uVP, uM; varying vec3 vP, vN; varying vec4 vC; varying float vM;
-void main(){ vec4 w=uM*vec4(aP,1.); vP=w.xyz; vN=(uM*vec4(aN.xyz,0.)).xyz; vC=aC; vM=aN.w; gl_Position=uVP*w; }`;
-const OBJ_FS = `precision highp float; varying vec3 vP, vN; varying vec4 vC; varying float vM; uniform vec3 uCam; ${LIGHT}
+// Kappaleet: tasavarjostettu, joten valo on sama koko kolmiolla → pikselivarjostin vain tulostaa värin
+const OBJ_VS = `attribute vec3 aP; attribute vec4 aN, aC; uniform mat4 uVP, uM; varying vec4 vC; ${LIGHT}
+void main(){ vec4 w=uM*vec4(aP,1.); vec3 N=normalize((uM*vec4(aN.xyz,0.)).xyz); if(dot(N,w.xyz)>0.) N=-N;
+  vec3 c=aC.rgb; if(aN.w<.75) c*=lightAt(N,w.xyz);
+  vC=vec4(mix(c,uFog,fogAt(length(w.xyz))),aC.a); gl_Position=uVP*w; }`;
+const OBJ_FS = `precision mediump float; varying vec4 vC; uniform float uAlpha; void main(){ gl_FragColor=vec4(vC.rgb,vC.a*uAlpha); }`;
+
+// Laava (hehkuu) ja vesi: ainoat pikselikohtaisesti animoidut
+const FLU_VS = `attribute vec3 aP; attribute vec4 aN, aC; uniform mat4 uVP, uM; uniform vec3 uCam; varying vec3 vW; varying vec4 vC; varying float vM; ${LIGHT}
+void main(){ vec4 w=uM*vec4(aP,1.); vW=vec3(mod(w.xz+uCam.xz,628.3185),fogAt(length(w.xyz))); vM=aN.w; vC=vec4(aN.w>0.?aC.rgb:aC.rgb*lightAt(vec3(0.,1.,0.),w.xyz),1.); gl_Position=uVP*w; }`;
+const FLU_FS = `precision highp float; varying vec3 vW; varying vec4 vC; varying float vM; uniform vec3 uFog; uniform float uT;
+void main(){ vec3 c=vC.rgb;
+  if(vM>0.){ float w=sin(vW.x*1.3+uT*1.1)*sin(vW.y*1.1-uT*.9)+.6*sin((vW.x+vW.y)*2.7+uT*2.); c=mix(vec3(.85,.16,.03),vec3(1.,.82,.2),smoothstep(-1.,1.3,w)); }
+  else c+=c*.9*pow(max(0.,sin(vW.x*1.7+uT)*sin(vW.y*1.9-uT*.8)),6.);
+  gl_FragColor=vec4(mix(c,uFog,vW.z),1.); }`;
+
+// Maa. aU.x on matka modulo 80 m – kaikki kuviot toistuvat 80 metrin jaoissa. aC.rgb = sävy (0.5 = neutraali), aC.a = varoitusraidat
+const GND_VS = `attribute vec3 aP; attribute vec4 aN, aC; attribute vec2 aU; uniform mat4 uVP, uM; uniform vec2 uRd; varying vec4 vL, vC; varying vec2 vU; varying float vS; ${LIGHT}
+void main(){ vec4 w=uM*vec4(aP,1.); vec3 N=normalize(aN.xyz); float d=length(w.xyz);
+  vL=vec4(lightAt(N,w.xyz)*aC.rgb*2.,fogAt(d)); vC=vec4(d,aC.a,0.,0.); vU=aU; vS=smoothstep(.74,.5,N.y)*step(uRd.x-.6,abs(aU.y)); gl_Position=uVP*w; }`;
+const GND_FS = `precision highp float; varying vec4 vL, vC; varying vec2 vU; varying float vS; uniform vec3 uRoad, uTop, uDirt, uFog; uniform vec2 uRd; uniform sampler2D uTex;
 void main(){
-  float d=length(vP); vec3 N=normalize(vN); if(dot(N,vP)>0.) N=-N;
-  vec3 c=vC.rgb, W=vP+uCam; // W = paikka maailmassa (laavan ja veden liike)
-  if(vM>.75) c*=1.;
-  else if(vM>.25){ float w=sin(W.x*1.3+uT*1.1)*sin(W.z*1.1-uT*.9)+.6*sin((W.x+W.z)*2.7+uT*2.); c=mix(vec3(.85,.16,.03),vec3(1.,.82,.2),smoothstep(-1.,1.3,w)); }
-  else { vec3 L=lightAt(N,vP); if(vM<-.25) L+=vec3(.35)*pow(max(0.,sin(W.x*1.7+uT)*sin(W.z*1.9-uT*.8)),6.); c*=L; }
-  gl_FragColor=vec4(fogged(c,d),vC.a*uAlpha);
+  float az=abs(vU.y), R=uRd.x; vec4 a=texture2D(uTex,vU*.0875), b=texture2D(uTex,vU*vec2(.0125,.0137)+.31); float n1=a.r, n2=a.g, n=n1*.55+n2*.45;
+  vec3 top=uTop*(.84+.32*n)*(.88+.24*b.r), road=uRoad*(.88+.24*n);
+#if KIND==0
+  float rut=smoothstep(.55,.15,abs(abs(az-2.55)-.8)); road*=1.-.17*rut*(.6+.6*n1); road=mix(road,top,.35*smoothstep(.5,.0,az)*n1);
+#elif KIND==1
+  float w=.03+vC.x*.0035, e=smoothstep(.1+w,.1,abs(az-R+.45)), c0=smoothstep(.09+w,.09,az)*step(fract(vU.x*.125),.5);
+  road=mix(uRoad*(.95+.1*n2),vec3(.93),max(e,c0)*(1.-.5*smoothstep(35.,130.,vC.x)));
+#elif KIND==2
+  float s=texture2D(uTex,vU*vec2(.025,.3)).r; road=uRoad*(.86+.3*s*n1)+vec3(.12)*smoothstep(.68,.76,b.g);
+#else
+  float q=vU.x*1.25, p=fract(q); road=uRoad*(.82+.3*fract(sin(floor(q)*12.99)*43.7))*mix(1.-.55*smoothstep(.1,.02,min(p,1.-p)),.86,smoothstep(35.,130.,vC.x));
+#endif
+#if KIND==3
+  vec3 c=road;
+#else
+  vec3 c=mix(road,top,smoothstep(R-.25,R+.3,az+(KIND==0?(n-.5)*1.3:0.))); c=mix(c,uDirt*(.75+.5*n),vS);
+#endif
+  if(vC.y>.3 && az<R+.2) c=mix(c,fract((vU.x+az)*.4)<.5?vec3(1.,.72,.05):vec3(.12),.75);
+  gl_FragColor=vec4(mix(c*vL.rgb,uFog,vL.a),1.);
 }`;
 
-const GND_VS = `attribute vec3 aP; attribute vec4 aN, aC; attribute vec2 aU; uniform mat4 uVP, uM; varying vec3 vP, vN; varying vec4 vC; varying vec2 vU;
-void main(){ vec4 w=uM*vec4(aP,1.); vP=w.xyz; vN=aN.xyz; vC=aC; vU=aU; gl_Position=uVP*w; }`;
-// aC.rgb = sävy (0.5 = neutraali), aC.a = varoitusraidat (hyppyrit, kuoppien reunat)
-const GND_FS = `precision highp float; varying vec3 vP, vN; varying vec4 vC; varying vec2 vU; uniform vec3 uRoad, uTop, uDirt; uniform vec2 uRd; ${LIGHT}
-float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y); }
-void main(){
-  float d=length(vP), az=abs(vU.y), R=uRd.x, k=uRd.y; vec3 N=normalize(vN);
-  float n1=vn(vU*vec2(.9,1.3)), n2=vn(vU*4.7), far=smoothstep(35.,130.,d), n=mix(n1*.55+n2*.45,.5,far*.7);
-  vec3 top=uTop*(.84+.32*n)*(.92+.16*vn(vU*.13)), road=uRoad*(.88+.24*n);
-  if(k<.5){ // maa, hiekka, lumi: ajourat
-    float rut=smoothstep(.55,.15,abs(abs(az-2.55)-.8)); road*=1.-.17*rut*(.6+.6*n1);
-    road=mix(road,top,.35*smoothstep(.5,.0,az)*n1);
-  } else if(k<1.5){ // asfaltti
-    float w=.03+d*.0035; road=uRoad*(.95+.1*n2*(1.-far));
-    float e=smoothstep(.1+w,.1,abs(az-R+.45)), c=smoothstep(.09+w,.09,az)*step(fract(vU.x/7.),.5);
-    road=mix(road,vec3(.93),max(e,c)*(1.-.5*far));
-  } else if(k<2.5){ // jää
-    float s=vn(vU*vec2(.25,3.)); road=uRoad*(.86+.3*s*n1)+vec3(.12)*smoothstep(.72,.8,vn(vU*vec2(.8,.8)+7.));
-  } else { // lankut
-    float p=fract(vU.x/.9); road=uRoad*(.8+.35*h2(vec2(floor(vU.x/.9),3.)))*mix(1.-.55*smoothstep(.1,.02,min(p,1.-p)),.86,far);
-  }
-  float edge=az+(n-.5)*(k>.5?.0:1.3), t=smoothstep(R-.25,R+.3,edge);
-  vec3 c=mix(road,top,k>2.5?0.:t);
-  c=mix(c,uDirt*(.75+.5*n),smoothstep(.74,.5,N.y)*step(R-.6,az)*(k>2.5?0.:1.));
-  c*=vC.rgb*2.;
-  if(vC.a>.3 && az<R+.2){ float s=fract((vU.x+az)/2.4); c=mix(c,s<.5?vec3(1.,.72,.05):vec3(.12),.8*(1.-.4*far)); }
-  gl_FragColor=vec4(fogged(c*lightAt(N,vP),d),1.);
-}`;
-
-const SKY_VS = `attribute vec2 aP; uniform vec3 uF, uR, uU; varying vec3 vR; void main(){ vR=uF+uR*aP.x+uU*aP.y; gl_Position=vec4(aP,.9999,1.); }`;
-const SKY_FS = `precision highp float; varying vec3 vR; uniform vec3 uS0, uS1, uFar, uMid, uLow, uDisc, uDiscCol; uniform float uT, uStars, uCloud, uDiscR;
-float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y); }
-void main(){
-  vec3 d=normalize(vR); float el=asin(clamp(d.y,-1.,1.)), a=atan(d.z,d.x);
-  vec3 c=mix(uS1,uS0,smoothstep(.02,.75,el));
-  if(uStars>.5 && el>0.){ vec2 q=vec2(a*46.*max(.25,cos(el)),el*46.); vec2 i=floor(q); float r=h2(i); vec2 o=vec2(h2(i+3.),h2(i+7.))*.7+.15;
-    c+=vec3(1.)*step(.8,r)*smoothstep(.10,.03,length(fract(q)-o))*(.4+.6*h2(i+11.)); }
-  if(uDiscR>0.){ float g=acos(clamp(dot(d,uDisc),-1.,1.)); c=mix(c,uDiscCol,.35*smoothstep(uDiscR*3.5,uDiscR,g)); c=mix(c,uDiscCol,smoothstep(uDiscR,uDiscR*.93,g)); }
-  if(uCloud>.5 && el>.03){ vec2 p=d.xz/(d.y+.12)*1.1+uT*.008; float f=vn(p)*.6+vn(p*2.3)*.28+vn(p*5.1)*.12; c=mix(c,vec3(1.),smoothstep(.52,.72,f)*.8*smoothstep(.03,.22,el)); }
-  float h1=.105+.045*(sin(a*6.+3.)+.5*sin(a*17.+6.)+.25*sin(a*41.)), h3=.04+.03*(sin(a*9.+7.)+.5*sin(a*23.+1.)+.25*sin(a*53.));
-  c=mix(c,mix(uFar,uS1,.4),smoothstep(h1+.004,h1-.002,el));
-  c=mix(c,mix(uMid,uS1,.4),smoothstep(h3+.004,h3-.002,el));
-  c=mix(c,mix(uLow,uS1,.45),smoothstep(.0,-.5,el));
-  gl_FragColor=vec4(c,1.);
-}`;
+// Taivas on geometriaa (kupu, vuoret, tähdet, aurinko): terävä ja lähes ilmainen. Pilvet kahdesta tekstuurihausta.
+const SKY_VS = `attribute vec3 aP; attribute vec4 aC; uniform mat4 uVP; varying vec4 vC; void main(){ vC=aC; vec4 p=uVP*vec4(aP,1.); gl_Position=vec4(p.xy,p.w*.99995,p.w); }`;
+const SKY_FS = `precision mediump float; varying vec4 vC; void main(){ gl_FragColor=vC; }`;
+const CLD_VS = `attribute vec3 aP; uniform mat4 uVP; varying vec3 vD; void main(){ vD=aP; vec4 p=uVP*vec4(aP,1.); gl_Position=vec4(p.xy,p.w*.99995,p.w); }`;
+const CLD_FS = `precision highp float; varying vec3 vD; uniform sampler2D uTex; uniform float uT;
+void main(){ vec3 d=normalize(vD); vec2 p=d.xz/(d.y+.12)*.1375+uT*.001; float f=texture2D(uTex,p).b*.68+texture2D(uTex,p*2.9).r*.32;
+  gl_FragColor=vec4(1.,1.,1.,smoothstep(.5,.72,f)*.8*smoothstep(.03,.22,d.y)); }`;
 
 const PRT_VS = `attribute vec3 aP; attribute vec4 aC; attribute vec2 aU; uniform mat4 uVP; varying vec4 vC; varying vec2 vU; void main(){ vC=aC; vU=aU; gl_Position=uVP*vec4(aP,1.); }`;
 const PRT_FS = `precision mediump float; varying vec4 vC; varying vec2 vU; void main(){ float r=dot(vU,vU); if(r>1.) discard; gl_FragColor=vec4(vC.rgb,vC.a*(1.-r*.6)); }`;
+const SRC = { obj: [OBJ_VS, OBJ_FS], flu: [FLU_VS, FLU_FS], gnd: [GND_VS, GND_FS], sky: [SKY_VS, SKY_FS], cld: [CLD_VS, CLD_FS], prt: [PRT_VS, PRT_FS] };
 
 export class Engine {
-  constructor(canvas) {
-    const o = { antialias: true, alpha: false, powerPreference: 'high-performance' };
+  constructor(canvas, { aa = true, mobile = false } = {}) {
+    const o = { antialias: aa, alpha: false, stencil: false, powerPreference: 'high-performance' };
     const gl = (this.gl = canvas.getContext('webgl', o) || canvas.getContext('experimental-webgl', o));
     if (!gl) throw new Error('WebGL puuttuu');
     const prec = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
     if (!prec || !prec.precision) throw new Error('WebGL: highp puuttuu');
+    this.vao = gl.getExtension('OES_vertex_array_object');
     this.progs = {};
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    this.fs = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.fs);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    this.dyn = gl.createBuffer();
+    this.dyn = gl.createBuffer(); this.pbuf = new Float32Array(260 * 54);
+    this.noise(mobile);
   }
-  prog(name, night) {
-    const key = name + (night ? 'N' : '');
+  // Toistuva kohinatekstuuri (256², mipmapit): r = karkea, g = hieno, b = pilvet
+  noise(mobile) {
+    const gl = this.gl, N = 256, px = new Uint8Array(N * N * 4), sm = t => t * t * (3 - 2 * t);
+    const h = (x, y, s) => { let q = Math.imul(x + s * 131, 374761393) ^ Math.imul(y + s * 57, 668265263); q = Math.imul(q ^ (q >>> 13), 1274126177); return ((q ^ (q >>> 16)) >>> 0) / 4294967296; };
+    const vn = (x, y, cells, s) => { const f = cells / N, u = x * f, v = y * f, i = Math.floor(u), j = Math.floor(v), a = sm(u - i), b = sm(v - j), H = (p, q) => h(p % cells, q % cells, s); return (H(i, j) * (1 - a) + H(i + 1, j) * a) * (1 - b) + (H(i, j + 1) * (1 - a) + H(i + 1, j + 1) * a) * b; };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const o = (y * N + x) * 4;
+      px[o] = 255 * (vn(x, y, 10, 1) * 0.65 + vn(x, y, 23, 2) * 0.35); px[o + 1] = 255 * vn(x, y, 56, 3); px[o + 2] = 255 * (vn(x, y, 7, 4) * 0.62 + vn(x, y, 16, 5) * 0.26 + vn(x, y, 37, 6) * 0.12); px[o + 3] = 255;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); // ainoa tekstuuri: pysyy sidottuna yksikköön 0
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mobile ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+    const an = !mobile && gl.getExtension('EXT_texture_filter_anisotropic'); // puhelimessa turhan kallis
+    if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  }
+  prog(name, night, kind) {
+    const key = name + (night ? 'N' : '') + (kind ?? '');
     if (this.progs[key]) return this.progs[key];
-    const gl = this.gl, src = { obj: [OBJ_VS, OBJ_FS], gnd: [GND_VS, GND_FS], sky: [SKY_VS, SKY_FS], prt: [PRT_VS, PRT_FS] }[name];
-    const p = gl.createProgram();
+    const gl = this.gl, p = gl.createProgram();
     [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].forEach((t, i) => {
       const s = gl.createShader(t);
-      gl.shaderSource(s, (night ? '#define NIGHT\n' : '') + src[i]); gl.compileShader(s);
+      gl.shaderSource(s, (night ? '#define NIGHT\n' : '') + (kind != null ? `#define KIND ${kind}\n` : '') + SRC[name][i]); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`Varjostin ${key}: ${gl.getShaderInfoLog(s)}`);
       gl.attachShader(p, s);
     });
@@ -248,62 +292,52 @@ export class Engine {
     return (this.progs[key] = { p, u });
   }
   use(P) { this.gl.useProgram(P.p); this.cur = P; return P.u; }
-  // Geo → puskuri: paikka 3f, normaali+materiaali 4b, väri 4ub (20 tavua)
-  mesh(geo) {
-    const v = geo.v, n = v.length / 11, buf = new ArrayBuffer(n * 20), f = new Float32Array(buf), b = new Int8Array(buf), u = new Uint8Array(buf);
-    for (let i = 0; i < n; i++) {
-      const s = i * 11, o = i * 20;
-      f[i * 5] = v[s]; f[i * 5 + 1] = v[s + 1]; f[i * 5 + 2] = v[s + 2];
-      b[o + 12] = v[s + 3] * 127; b[o + 13] = v[s + 4] * 127; b[o + 14] = v[s + 5] * 127; b[o + 15] = v[s + 6];
-      for (let k = 0; k < 4; k++) u[o + 16 + k] = Math.max(0, Math.min(255, v[s + 7 + k] * 255));
-    }
-    const gl = this.gl, vb = gl.createBuffer();
+  // ---------- puskurit ----------
+  mesh(geo) { // Geo tai valmiiksi pakattu ArrayBuffer
+    const buf = geo instanceof ArrayBuffer ? geo : packGeo(geo), gl = this.gl, vb = gl.createBuffer();
+    this.bindVao(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
-    return { vb, n };
+    return { vb, n: buf.byteLength / 20 };
   }
-  attribs(on) { for (let i = 0; i < 4; i++) if (on & (1 << i)) this.gl.enableVertexAttribArray(i); else this.gl.disableVertexAttribArray(i); }
-  draw(m, M) { // obj-ohjelma käytössä
-    if (!m || !m.n) return;
-    const gl = this.gl;
-    gl.uniformMatrix4fv(this.cur.u.uM, false, M);
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.vb);
-    this.attribs(7);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 20, 12); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 20, 16);
-    gl.drawArrays(gl.TRIANGLES, 0, m.n);
-  }
-  // Maanpinta: indeksoitu, 28 tavua (lisäksi uv = matka, sivusiirto)
-  ground(verts, idx) {
-    const n = verts.length / 12, buf = new ArrayBuffer(n * 28), f = new Float32Array(buf), b = new Int8Array(buf), u = new Uint8Array(buf);
-    for (let i = 0; i < n; i++) {
-      const s = i * 12, o = i * 28;
-      for (let k = 0; k < 3; k++) { f[i * 7 + k] = verts[s + k]; b[o + 12 + k] = verts[s + 3 + k] * 127; }
-      for (let k = 0; k < 4; k++) u[o + 16 + k] = Math.max(0, Math.min(255, verts[s + 6 + k] * 255));
-      f[i * 7 + 5] = verts[s + 10]; f[i * 7 + 6] = verts[s + 11];
-    }
+  ground(buf, idx, near) { // idx: ensin tarkat indeksit (near kpl), perässä harvat kaukopaloille
     const gl = this.gl, vb = gl.createBuffer(), ib = gl.createBuffer();
+    this.bindVao(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return { vb, ib, n: idx.length };
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    return { vb, ib, n: near, far: idx.length - near };
   }
-  drawGround(m, M) {
+  bindVao(v) { if (this.vao && this.vb0 !== v) { this.vao.bindVertexArrayOES(v); this.vb0 = v; } }
+  attribs(on) { const gl = this.gl; for (let i = 0; i < 4; i++) if (on & (1 << i)) gl.enableVertexAttribArray(i); else gl.disableVertexAttribArray(i); }
+  bind(m) {
     const gl = this.gl;
-    gl.uniformMatrix4fv(this.cur.u.uM, false, M);
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
-    this.attribs(15);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 28, 12);
-    gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 28, 16); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 28, 20);
-    gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
+    if (m.va) { this.bindVao(m.va); return; }
+    if (this.vao) { m.va = this.vao.createVertexArrayOES(); this.bindVao(m.va); }
+    const st = m.ib ? 28 : 20;
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); if (m.ib) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
+    this.attribs(m.ib ? 15 : 7);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0); gl.vertexAttribPointer(1, 4, gl.BYTE, true, st, 12); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, st, 16);
+    if (m.ib) gl.vertexAttribPointer(3, 2, gl.FLOAT, false, st, 20);
   }
-  drawSky() {
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.fs); this.attribs(1);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  draw(m, M) {
+    if (!m || !m.n) return;
+    if (M) this.gl.uniformMatrix4fv(this.cur.u.uM, false, M);
+    this.bind(m); this.gl.drawArrays(this.gl.TRIANGLES, 0, m.n);
   }
-  drawParticles(arr) { // [x,y,z, r,g,b,a, u,v] × 6 / hiukkanen
+  drawGround(m, M, far) {
     const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.dyn); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW); this.attribs(13);
+    gl.uniformMatrix4fv(this.cur.u.uM, false, M); this.bind(m);
+    gl.drawElements(gl.TRIANGLES, far ? m.far : m.n, gl.UNSIGNED_SHORT, far ? m.n * 2 : 0);
+  }
+  drawParticles(n) { // pbuf: [x,y,z, r,g,b,a, u,v] × 6 / hiukkanen
+    const gl = this.gl;
+    this.bindVao(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dyn); gl.bufferData(gl.ARRAY_BUFFER, this.pbuf.subarray(0, n * 54), gl.DYNAMIC_DRAW); this.attribs(13);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 36, 12); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 36, 28);
-    gl.drawArrays(gl.TRIANGLES, 0, arr.length / 9);
+    gl.drawArrays(gl.TRIANGLES, 0, n * 6);
   }
-  free(m) { if (!m) return; this.gl.deleteBuffer(m.vb); if (m.ib) this.gl.deleteBuffer(m.ib); }
+  free(m) {
+    if (!m) return;
+    if (m.va) { if (this.vb0 === m.va) this.bindVao(null); this.vao.deleteVertexArrayOES(m.va); }
+    this.gl.deleteBuffer(m.vb); if (m.ib) this.gl.deleteBuffer(m.ib);
+  }
 }

@@ -122,6 +122,7 @@ export class Sound {
     src.buffer = b; src.connect(f); f.connect(g); g.connect(this.master); src.start();
   }
   land(v) { this.blip(110, 0.18, 'sine', 0.35 * v, -70); this.noise(0.12, 0.25 * v); }
+  bump(v) { this.blip(170, 0.14, 'square', 0.12 * v, -90); this.blip(620, 0.09, 'triangle', 0.1 * v, -260); this.noise(0.16, 0.45 * v); }
   chuff(v) {
     if (!this.ctx || this.muted) return;
     const c = this.ctx, n = Math.floor(c.sampleRate * 0.16);

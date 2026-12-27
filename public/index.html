@@ -104,10 +104,15 @@
   </div>
 </section>
 
+<div id="names"></div>
 <div id="hud-ui" class="hidden">
   <button id="btn-pause" aria-label="Tauko">❚❚</button>
   <button id="btn-cam" class="hidden" aria-label="Vaihda kameraa" title="Kamera: takaa / ohjaamosta (C)">🎥</button>
   <div id="steer-pad" aria-label="Ohjaus"><b>◀</b><i id="steer-knob"></i><b>▶</b></div>
+  <div id="steer-wheel" aria-label="Ratti"><svg id="steer-rim" viewBox="-100 -100 200 200" aria-hidden="true">
+    <circle r="82" fill="none" stroke="#111820" stroke-width="26"/><circle r="82" fill="none" stroke="#39485a" stroke-width="18"/>
+    <path d="M-74 -8H-24V16H-70ZM74 -8H24V16H70ZM-12 22H12V76H-12Z" fill="#2a3644" stroke="#111820" stroke-width="3"/>
+    <circle r="28" fill="#1b2530" stroke="#111820" stroke-width="4"/><circle r="9" fill="#ffb300"/><path d="M-13 -94H13V-70H-13Z" fill="#ffb300"/></svg></div>
   <div id="pedal-brake" class="pedal brake"><span>JARRU</span></div>
   <div id="pedal-gas" class="pedal gas"><span>KAASU</span></div>
   <button id="btn-nitro" class="nitro hidden">🔥 N₂O<small id="nitro-n">×0</small></button>
@@ -197,6 +202,14 @@
         <label>Polkimien koko
           <select id="opt-pedal"><option value="s">Pieni</option><option value="m">Normaali</option><option value="l">Iso</option></select>
         </label>
+        <label>Ohjaus puhelimessa (3D)
+          <select id="opt-steer"><option value="pad">◀ ▶ Nuolet</option><option value="wheel">🛞 Ratti</option><option value="tilt">📱 Puhelimen kallistus</option></select>
+        </label>
+        <div id="tilt-box" class="hidden">
+          <label>Kallistuksen herkkyys<input type="range" id="opt-tiltSens" min="1" max="10" step="1"></label>
+          <p id="tilt-msg" class="hint"></p>
+          <button id="tilt-go" class="hidden">🔒 Siirry suojattuun osoitteeseen</button>
+        </div>
         <label>Ohjausapu (3D)
           <select id="opt-assist"><option value="1">Vahva – auto seuraa tietä, sinä väistät</option><option value="0.5">Normaali</option><option value="0">Pois – ohjaat mutkat itse</option></select>
         </label>
