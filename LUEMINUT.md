@@ -54,7 +54,7 @@ leveyttä ja mutkia – ja autoa ohjataan itse:
   - *◀ ▶ Nuolet*: mitä kauemmas keskeltä painat, sitä jyrkemmin auto kääntyy
   - *🛞 Ratti*: pyöritä rattia sormella, irrotus suoristaa
   - *📱 Puhelimen kallistus*: käännä puhelinta kuin rattia (katso alta)
-- **Tietokone:** ↑ / W = kaasu, ↓ / S = jarru, ← → / A D = ohjaus, F = voltti, C = kamera, N tai välilyönti = ilokaasu.
+- **Tietokone:** ↑ / W = kaasu, ↓ / S = jarru, ← → / A D = ohjaus, C = kamera, N tai välilyönti = ilokaasu.
 - Kivet, kannot, rungot ja kraatterit voi **väistää**. Suolla pitkospuut ovat vain osassa tietä: ohjaa sillalle!
 - **Toisia voi tönäistä:** aja perään tai kylkeen. Raskas auto työntää kevyttä enemmän, ja kyljestä tönäisty
   luistaa hetken. Ylikin voi hypätä. Tarkistuspisteelle palannut auto on hetken koskematon.
@@ -94,8 +94,8 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   hypyn jälkeen. *Renkaat*: pito, eikä muta hidasta. *Tankki*: bensa riittää. Autotalli näyttää, mitä seuraava taso antaa. Alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
   vaativat päivityksiä.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa jarru kallistaa eteenpäin.
-  **Takavoltti:** pidä 🔄 **VOLTTI**-nappia (tietokoneella F) pohjassa ilmassa. Kaasu saa olla samalla pohjassa. Etuvoltti tulee
-  jarrulla. Pelkkä pohjassa pidetty kaasu ei keuli eikä kaada autoa, vaan pitää sen suorassa.
+  **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. Pohjassa pidetty kaasu ei keuli eikä kaada autoa,
+  vaan pitää sen suorassa.
 - **Umpihytti suojaa** 🛡: linja-autossa, retkeilyautossa, ralli-, poliisi-, palo- ja urheiluautossa, monsteriautossa, rekassa,
   traktorissa ja höyryjunassa katolleen päätyminen ei ole kolari. Käännä auto pyörilleen kaasulla tai jarrulla 6 sekunnissa.
   Avoimissa ajoneuvoissa pää on yhä suojattava.
@@ -133,7 +133,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
 
 ## Näppäimet tietokoneella
 
-2D: → / D = kaasu, ← / A = jarru / peruutus. 3D: katso yllä. Molemmissa: F = voltti, Esc = valikko, M = kaikki äänet päälle/pois
+2D: → / D = kaasu, ← / A = jarru / peruutus. 3D: katso yllä. Molemmissa: Esc = valikko, M = kaikki äänet päälle/pois
 
 ## Tiedostot
 

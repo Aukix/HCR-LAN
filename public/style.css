@@ -213,13 +213,3 @@ body.m3d.st-tilt .pedal.brake { right: auto !important; left: max(14px, env(safe
 body.m3d.st-tilt .pedal { width: min(20vw, 180px); }
 .urow small.now { color: #cfd8dc; margin-top: 2px; } .urow small.next { color: #7CFC00; }
 .hint.warn { color: #ffb300; font-weight: 700; }
-
-/* volttinappi: vasemman peukalon yläpuolella, joten kaasu voi pysyä pohjassa. Paikka ja leveys: placeFlip() */
-#btn-flip { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 20px; width: 150px; height: 50px; border-radius: 16px; pointer-events: auto; touch-action: none; cursor: pointer;
-  display: none; align-items: center; justify-content: center; gap: 8px; font-weight: 900; font-size: 16px; letter-spacing: .5px; color: #fff; opacity: .5;
-  background: linear-gradient(#7e57c2, #4527a0); border: 3px solid rgba(255,255,255,.55); }
-body.driving #btn-flip { display: flex; }
-body.touch #btn-flip small { display: none; }
-#btn-flip small { opacity: .8; border: 1px solid rgba(255,255,255,.6); border-radius: 5px; padding: 0 6px; }
-#btn-flip.air { opacity: 1; box-shadow: 0 0 14px rgba(179,136,255,.9); }
-#btn-flip.down { transform: scale(.95); border-color: #ffb300; }
