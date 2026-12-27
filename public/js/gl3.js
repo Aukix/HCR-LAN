@@ -126,7 +126,7 @@ export class Geo {
 }
 const FONT = {
   0: [7, 5, 5, 5, 7], 1: [2, 6, 2, 2, 7], 2: [7, 1, 7, 4, 7], 3: [7, 1, 7, 1, 7], 4: [5, 5, 7, 1, 1], 5: [7, 4, 7, 1, 7], 6: [7, 4, 7, 5, 7], 7: [7, 1, 2, 2, 2],
-  '?': [7, 1, 3, 0, 2], 8: [7, 5, 7, 5, 7], 9: [7, 5, 7, 1, 7], M: [5, 7, 7, 5, 5], A: [2, 5, 7, 5, 5], I: [7, 2, 2, 2, 7], L: [4, 4, 4, 4, 7], T: [7, 2, 2, 2, 2], H: [5, 5, 7, 5, 5], Ä: [5, 2, 5, 7, 5], Ö: [5, 0, 7, 5, 7],
+  '?': [7, 1, 3, 0, 2], R: [6, 5, 6, 5, 5], V: [5, 5, 5, 5, 2], K: [5, 5, 6, 5, 5], X: [5, 5, 2, 5, 5], O: [7, 5, 5, 5, 7], E: [7, 4, 7, 4, 7], '!': [2, 2, 2, 0, 2], 8: [7, 5, 7, 5, 7], 9: [7, 5, 7, 1, 7], M: [5, 7, 7, 5, 5], A: [2, 5, 7, 5, 5], I: [7, 2, 2, 2, 7], L: [4, 4, 4, 4, 7], T: [7, 2, 2, 2, 2], H: [5, 5, 7, 5, 5], Ä: [5, 2, 5, 7, 5], Ö: [5, 0, 7, 5, 7],
 };
 function triangulate(p) {
   const n = p.length, idx = [...Array(n).keys()], out = [];
@@ -235,7 +235,7 @@ void main(){
 
 // Taivas on geometriaa (kupu, vuoret, tähdet, aurinko): terävä ja lähes ilmainen. Pilvet kahdesta tekstuurihausta.
 const SKY_VS = `attribute vec3 aP; attribute vec4 aC; uniform mat4 uVP; varying vec4 vC; void main(){ vC=aC; vec4 p=uVP*vec4(aP,1.); gl_Position=vec4(p.xy,p.w*.99995,p.w); }`;
-const SKY_FS = `precision mediump float; varying vec4 vC; void main(){ gl_FragColor=vC; }`;
+const SKY_FS = `precision mediump float; varying vec4 vC; uniform vec4 uHaze; void main(){ gl_FragColor=vec4(mix(vC.rgb,uHaze.rgb,uHaze.a),vC.a); }`;
 const CLD_VS = `attribute vec3 aP; uniform mat4 uVP; varying vec3 vD; void main(){ vD=aP; vec4 p=uVP*vec4(aP,1.); gl_Position=vec4(p.xy,p.w*.99995,p.w); }`;
 const CLD_FS = `precision highp float; varying vec3 vD; uniform sampler2D uTex; uniform float uT;
 void main(){ vec3 d=normalize(vD); vec2 p=d.xz/(d.y+.12)*.1375+uT*.001; float f=texture2D(uTex,p).b*.68+texture2D(uTex,p*2.9).r*.32;
@@ -256,7 +256,7 @@ export class Engine {
     this.progs = {};
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    this.dyn = gl.createBuffer(); this.pbuf = new Float32Array(260 * 54);
+    this.dyn = gl.createBuffer(); this.pbuf = new Float32Array(420 * 54);
     this.noise(mobile);
   }
   // Toistuva kohinatekstuuri (256², mipmapit): r = karkea, g = hieno, b = pilvet

@@ -1,9 +1,10 @@
 // 3D-näkymä: seurantakamera (tai ohjaamo), rata paloina, ajoneuvot, esineet, valot ja hiukkaset.
 import { Engine, Geo, rgb, tint, mix, chain, mul, T4, S4, yaw, pitch, roll, perspective, EMIT } from './gl3.js';
-import { dims, vehicleGeo, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo, itemBoxGeo, oilGeo } from './models3d.js';
+import { dims, vehicleGeo, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo, itemBoxGeo, oilGeo, holeGeo } from './models3d.js';
 import { ChunkBuilder, S3, CH } from './chunk3d.js';
 import { hash32, smooth01, clamp } from './world.js';
-import { VEHICLES } from '../shared/data.js';
+import { VEHICLES, WEATHER } from '../shared/data.js';
+import { drops3 } from './weather.js';
 
 const SUN = (() => { const v = [-0.52, 0.72, -0.46], l = Math.hypot(...v); return v.map(q => q / l); })();
 const TAU = Math.PI * 2, PP = {}; // PP: P():n työtila
@@ -39,7 +40,7 @@ export class View3D {
     }
     this.mShadow = E.mesh(g);
     this.mCoin = {}; for (const v of [5, 10, 20, 40]) this.mCoin[v] = E.mesh(coinGeo(v));
-    this.mFuel = E.mesh(fuelGeo()); this.mBox = E.mesh(itemBoxGeo()); this.mOil = E.mesh(oilGeo());
+    this.mFuel = E.mesh(fuelGeo()); this.mBox = E.mesh(itemBoxGeo()); this.mOil = E.mesh(oilGeo()); this.mHole = E.mesh(holeGeo());
     const sn = new Geo(); sn.sph(0, 0, 0, 0.5, '#ffffff', { seg: 8, jit: 0.12, seed: 2 }); this.mBall = E.mesh(sn);
     const bu = new Geo(); bu.sph(0, 0, 0, 1, '#8fe3ff', { seg: 14, mt: EMIT }); this.mBubble = E.mesh(bu);
     const b = new Geo(), c = rgb('#ff5a4a');
@@ -146,19 +147,19 @@ export class View3D {
       for (let j = 0; j < 28; j++) { const a = (j / 28) * TAU, b = ((j + 1) / 28) * TAU; quad(glow, at(a, R), at(b, R), at(b, R * 3.4), at(a, R * 3.4), c, c, 0.35, 0); quad(glow, at(a, 0), at(b, 0), at(b, R), at(a, R), c, c); }
     }
     const cloud = new Geo();
-    if (!st.stars && !st.night && !st.pits) { const e = [0.03, 0.12, 0.3, 0.6, 1.57]; for (let i = 0; i < 4; i++) for (let j = 0; j < 20; j++) { const a = (j / 20) * TAU, b = ((j + 1) / 20) * TAU; quad(cloud, D(e[i], a), D(e[i], b), D(e[i + 1], b), D(e[i + 1], a), S1, S1); } }
+    if (!st.stars && !st.night && (!st.pits || st.pits.kind)) { const e = [0.03, 0.12, 0.3, 0.6, 1.57]; for (let i = 0; i < 4; i++) for (let j = 0; j < 20; j++) { const a = (j / 20) * TAU, b = ((j + 1) / 20) * TAU; quad(cloud, D(e[i], a), D(e[i], b), D(e[i + 1], b), D(e[i + 1], a), S1, S1); } }
     const hills = new Geo(), N = 200, h1 = a => 0.105 + 0.045 * (Math.sin(a * 6 + 3) + 0.5 * Math.sin(a * 17 + 6) + 0.25 * Math.sin(a * 41)), h2 = a => 0.04 + 0.03 * (Math.sin(a * 9 + 7) + 0.5 * Math.sin(a * 23 + 1) + 0.25 * Math.sin(a * 53));
     for (const [h, c] of [[h1, far], [h2, mid]]) for (let j = 0; j < N; j++) { const a = (j / N) * TAU, b = ((j + 1) / N) * TAU; quad(hills, D(-0.002, a), D(-0.002, b), D(Math.max(0, h(b)), b), D(Math.max(0, h(a)), a), c, c); }
     this.sky = [dome, glow, cloud, hills].map(g => (g.empty ? null : E.mesh(g)));
   }
   drawSky() {
     if (!this.sky) return;
-    const { E } = this, gl = E.gl, [dome, glow, cloud, hills] = this.sky, prog = n => { const u = E.use(E.prog(n)); gl.uniformMatrix4fv(u.uVP, false, this.VP); return u; };
+    const { E } = this, gl = E.gl, [dome, glow, cloud, hills] = this.sky, prog = n => { const u = E.use(E.prog(n)); gl.uniformMatrix4fv(u.uVP, false, this.VP); if (u.uHaze) gl.uniform4fv(u.uHaze, this.L.haze); return u; }, clear = this.L.haze[3] < 0.5;
     gl.depthMask(false);
     prog('sky'); E.draw(dome);
     gl.enable(gl.BLEND);
     E.draw(glow);
-    if (cloud && this.lv.n < 3 && !this.low) { const u = prog('cld'); gl.uniform1f(u.uT, this.time % 1000); E.draw(cloud); prog('sky'); }
+    if (cloud && clear && this.lv.n < 3 && !this.low) { const u = prog('cld'); gl.uniform1f(u.uT, this.time % 1000); E.draw(cloud); prog('sky'); }
     gl.disable(gl.BLEND);
     E.draw(hills);
     gl.depthMask(true);
@@ -305,12 +306,21 @@ export class View3D {
   // ---------- valot ----------
   // Kehyksen valot lasketaan kerran ja annetaan kaikille varjostimille
   lights(world) {
-    const st = this.T.stage, C = st.colors, n = st.night || 0, space = st.stars && !n, L = (this.L ||= {});
+    const st = this.T.stage, C = st.colors, n = st.night || 0, space = st.stars && !n, lava = st.pits && !st.pits.kind, L = (this.L ||= {});
     if (L.T !== this.T) {
-      const day = 1 - n * 0.8, sun = st.night ? 0.12 * (1 - n) + 0.05 : space ? 0.95 : st.pits ? 0.45 : st.sun ? 0.62 : 0.38, amb = (space ? 0.42 : st.pits ? 0.72 : st.sun ? 0.62 : 0.76) * day;
-      Object.assign(L, { T: this.T, sun: [sun, sun * 0.96, sun * 0.86], as: mix('#ffffff', st.pits ? [1, 0.7, 0.6] : C.sky[0], space ? 0.1 : 0.3).map(v => v * amb), ag: mix('#ffffff', C.ground, 0.5).map(v => v * amb * 0.72) });
+      const day = 1 - n * 0.8, sun = st.night ? 0.12 * (1 - n) + 0.05 : space ? 0.95 : lava ? 0.45 : st.sun ? 0.62 : 0.38, amb = (space ? 0.42 : lava ? 0.72 : st.sun ? 0.62 : 0.76) * day;
+      Object.assign(L, { T: this.T, sun: [sun, sun * 0.96, sun * 0.86], as: mix('#ffffff', lava ? [1, 0.7, 0.6] : C.sky[0], space ? 0.1 : 0.3).map(v => v * amb), ag: mix('#ffffff', C.ground, 0.5).map(v => v * amb * 0.72) });
     }
     L.f0 = this.view * (space ? 0.55 : 0.3); L.f1 = this.view * 0.97;
+    // sää: näkyvyys lyhenee, valo himmenee ja taivas peittyy
+    const w = (this.wx = world.me || world.follow ? this.T.weatherAt((world.me || world.follow).state.x) : null), I = w && WEATHER[w.type], h = w ? I.haze * w.k : 0;
+    if (!L.sun0 || L.sun0.T !== this.T) L.sun0 = { T: this.T, sun: L.sun, as: L.as, ag: L.ag, fog: this.fog };
+    const B = L.sun0, dim = w ? 1 - I.dark * w.k * (n ? 0.4 : 1) : 1, fl = (world.flash || 0) * 0.7;
+    const z = (L.haze ||= new Float32Array(4)), hc = w ? rgb(I.col) : B.fog, nd = n ? 0.22 : 1;
+    this.fog = h || fl ? B.fog.map((v, i) => lerp(v, hc[i] * nd, h) + fl * 0.4) : B.fog;
+    L.sun = B.sun.map(v => v * dim * (1 - h * 0.6)); L.as = B.as.map(v => v * dim + fl); L.ag = B.ag.map(v => v * dim + fl * 0.6);
+    z[0] = this.fog[0]; z[1] = this.fog[1]; z[2] = this.fog[2]; z[3] = Math.min(0.97, h * 1.25);
+    if (h) { const f1 = lerp(L.f1, 62, Math.sqrt(h) * 0.94); L.f0 = lerp(L.f0, f1 * 0.12, h); L.f1 = f1; }
     if (!this.night) return;
     const e = this.eye, hl = (L.hl ||= new Float32Array(12)), hd = (L.hd ||= new Float32Array(9)), pl = (L.pl ||= new Float32Array(16)), list = [world.me || world.follow, ...world.ghosts].filter((g, i, a) => g?.state && a.indexOf(g) === i);
     for (let i = 0; i < 3; i++) {
@@ -380,6 +390,7 @@ export class View3D {
       for (const q of it.oils) if (q.x > a - 6 && q.x < b) E.draw(this.mOil, chain(at(q.x, q.y + 0.07, q.z), yaw(th(q.x)), pitch(Math.atan((this.T.h0(q.x + 1) - this.T.h0(q.x - 1)) / 2))));
       for (const q of it.balls) E.draw(this.mBall, at(q.x, q.y, q.z));
     }
+    for (const q of world.holes || []) if (q.x > a - 6 && q.x < b) E.draw(this.mHole, chain(at(q.x, this.T.h0(q.x) + 0.09, q.z), yaw(th(q.x)), pitch(Math.atan((this.T.h0(q.x + 1) - this.T.h0(q.x - 1)) / 2))));
     if (this.T.stage.obst?.meteor) for (const [cx0, hit] of world.craterHits || []) { if (cx0 < a || cx0 > b) continue; const o = this.T.obstsIn(cx0, cx0).find(q => q.c === cx0); if (o) E.draw(world.time - hit < 4 ? this.mHot : this.mMeteor, at(cx0, this.T.heightAt(cx0, o.z) + 0.4, o.z)); }
     for (const m of world.meteors || []) { const t = Math.min(1, m.t / m.T); E.draw(this.mHot, mul(at(lerp(m.sx, m.tx, t), lerp(m.sy, m.ty, t), m.tz || 0), S4(1.3))); }
     // maa
@@ -435,6 +446,7 @@ export class View3D {
         v[o + 3] = p.col[0]; v[o + 4] = p.col[1]; v[o + 5] = p.col[2]; v[o + 6] = t * 0.75; v[o + 7] = a / s; v[o + 8] = b / s; o += 9;
       }
     }
+    if (this.wx) n = drops3(v, n, 420, this.wx, this.time, e, f, this.low ? 0.4 : this.lv.n > 2 ? 0.65 : 1);
     if (!n) return;
     const U = this.E.use(this.E.prog('prt'));
     this.E.gl.uniformMatrix4fv(U.uVP, false, this.VP);

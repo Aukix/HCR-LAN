@@ -1,4 +1,5 @@
 // Piirtäminen: tausta, maasto, ajoneuvot, esineet ja HUD.
+import { weather2 } from './weather.js';
 import { hash32 } from './world.js';
 import { VEHICLES } from '../shared/data.js';
 import { drawVehicle, drawPreview } from './art.js';
@@ -104,7 +105,7 @@ export class Renderer {
       circle(ctx, W * 0.82, H * 0.16, Math.min(W, H) * 0.06, 'rgba(255,245,200,0.95)');
     }
     // pilvet
-    if (!stage.stars && !stage.ceiling && !stage.night && !stage.pits) {
+    if (!stage.stars && !stage.ceiling && !stage.night && (!stage.pits || stage.pits.kind)) {
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
       for (const [a, b, c] of this.clouds) {
         const span = W + 400;
@@ -116,6 +117,7 @@ export class Renderer {
       }
     }
     // parallaksikukkulat
+    if (stage.roofs) return this.skyline(C);
     const layers = [[C.far, 0.1, 0.55, 0.11, 3], [C.mid, 0.25, 0.66, 0.09, 7]];
     for (const [col, p, base, amp, ph] of layers) {
       ctx.fillStyle = col;
@@ -128,6 +130,37 @@ export class Renderer {
       }
       ctx.lineTo(W, H); ctx.fill();
     }
+  }
+
+  skyline(C) { // kaupungin siluetti: kolme kerrosta taloja ikkunoineen
+    const { ctx, W, H, cam } = this;
+    [[C.far, 0.1, 0.42, 46], [C.mid, 0.22, 0.56, 64]].forEach(([col, p, base, bw], n) => {
+      const off = cam.x * cam.s * p, k0 = Math.floor(off / bw);
+      for (let k = k0; k <= k0 + W / bw + 1; k++) {
+        const h = H * (0.12 + hash32(k, 40 + n) * 0.34), x = k * bw - off, y = H * base - h + cam.y * cam.s * p * 0.12, w = bw * (0.7 + hash32(k, 50 + n) * 0.25);
+        ctx.fillStyle = col; ctx.fillRect(x, y, w, H);
+        ctx.fillStyle = n ? '#ffd98a' : '#8f7fae'; ctx.globalAlpha = n ? 0.75 : 0.5;
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 9; j++) if (hash32(k * 41 + i * 9 + j, 60 + n) < 0.4) ctx.fillRect(x + w * (0.12 + i * 0.21), y + 8 + j * 13, w * 0.11, 6);
+        if (n && hash32(k, 70) < 0.25) { ctx.globalAlpha = 1; ctx.fillStyle = ['#ff3d9a', '#29e0ff', '#4dff9d'][k % 3 < 0 ? (k % 3) + 3 : k % 3]; ctx.fillRect(x + w * 0.2, y - 9, w * 0.6, 5); }
+        ctx.globalAlpha = 1;
+      }
+    });
+  }
+  // Riippusilta 2D: rotko, joki, lankut ja köydet
+  ropeBridge(T, p, C) {
+    const ctx = this.ctx, a = p.a - 0.8, b = p.b + 0.8, floor = p.level - 1.6, pts = [];
+    for (let x = a; x <= b + 0.01; x += 0.5) pts.push([x, T.deckY(p, x)]);
+    ctx.beginPath(); ctx.moveTo(a + 0.5, p.ya - 0.35); ctx.lineTo(b - 0.5, p.yb - 0.35); ctx.lineTo(p.b - 0.6, floor); ctx.lineTo(p.a + 0.6, floor); ctx.closePath(); ctx.fillStyle = shade(C.mid, -0.35); ctx.fill();
+    this.water(p, floor);
+    line(ctx, pts.map(([x, y]) => [x, y - 0.12]), '#6d4528', 0.22); line(ctx, pts.map(([x, y]) => [x, y - 0.05]), '#b98a55', 0.14);
+    line(ctx, pts.map(([x, y]) => [x, y + 0.95]), '#d8b878', 0.07);
+    for (let i = 0; i < pts.length; i += 2) line(ctx, [pts[i], [pts[i][0], pts[i][1] + 0.95]], '#d8b878', 0.045);
+    for (const [x, y] of [pts[0], pts[pts.length - 1]]) { rect(ctx, x - 0.12, y - 0.8, 0.24, 2.4, '#6d4528', '#3a2412', 0.04); rect(ctx, x - 0.16, y + 1.5, 0.32, 0.25, '#e53935'); }
+  }
+  water(p, floor) {
+    const ctx = this.ctx, t = performance.now() / 1000, g = ctx.createLinearGradient(0, p.level, 0, floor);
+    g.addColorStop(0, '#5cc3dc'); g.addColorStop(1, '#1b5f7d'); ctx.fillStyle = g; ctx.fillRect(p.a, floor - 0.4, p.b - p.a, p.level - floor + 0.4);
+    for (let i = 0; i < 3; i++) { const bx = p.a + 0.2 + ((i * 1.9 + t * 0.7) % Math.max(0.5, p.w - 0.9)); line(ctx, [[bx, p.level - 0.08 - i * 0.12], [bx + 0.6, p.level - 0.08 - i * 0.12]], 'rgba(255,255,255,0.6)', 0.05); }
   }
 
   deco(T, stage, x0, x1) {
@@ -181,6 +214,33 @@ export class Renderer {
         case 'crater':
           if (r1 > 0.8) { line(ctx, [[x, y], [x, y + 2]], '#ccc', 0.06); rect(ctx, x, y + 1.4, 0.9, 0.55, ['#e53935', '#1e88e5', '#fdd835'][k % 3]); }
           else poly(ctx, [[x - 0.6 * s, y], [x - 0.3 * s, y + 0.5 * s], [x + 0.4 * s, y + 0.45 * s], [x + 0.6 * s, y]], C.stone);
+          break;
+        case 'jungle':
+          if (r1 < 0.62) { // palmu
+            const h = (3 + r2 * 2.2) * s, bx = (r2 - 0.5) * 1.6; line(ctx, [[x, y], [x + bx * 0.35, y + h * 0.5], [x + bx, y + h]], '#7a5c3a', 0.28 * s);
+            for (let i = 0; i < 7; i++) { const a = -0.5 + (i / 6) * 4.1, q = 1.7 * s, cx = x + bx + Math.cos(a) * q * 0.55, cy = y + h + Math.sin(a) * q * 0.3 + 0.45 * s; ctx.beginPath(); ctx.moveTo(x + bx, y + h); ctx.quadraticCurveTo(cx, cy, x + bx + Math.cos(a) * q, y + h + Math.sin(a) * q * 0.45 - 0.35 * s); ctx.strokeStyle = i & 1 ? '#3f9a3a' : '#2f7d30'; ctx.lineWidth = 0.26 * s; ctx.stroke(); }
+          } else {
+            const h = 4 + r1 * 2.4; rect(ctx, x - 0.28 * s, y, 0.56 * s, h, '#5a4330', '#2f2116', 0.04);
+            for (const [dx, dy, q, c] of [[0, 0.5, 1.7, '#1f6b2c'], [-1.2, 0, 1.2, '#2a7d35'], [1.2, 0.1, 1.25, '#1b5f27']]) circle(ctx, x + dx * s, y + h + dy, q * s, c);
+            for (let i = 0; i < 3; i++) line(ctx, [[x + (i - 1) * 1.1 * s, y + h - 0.6], [x + (i - 1) * 1.15 * s, y + h - 2 - i * 0.5]], '#5f9a3c', 0.06);
+          }
+          break;
+        case 'hut':
+          if (r1 > 0.8) { const c = ['#c62828', '#1565c0', '#2e7d32'][Math.abs(k) % 3]; rect(ctx, x - 0.9, y, 1.8, 1.9, c, shade(c, -0.4), 0.05); poly(ctx, [[x - 1.15, y + 1.8], [x + 1.15, y + 1.8], [x, y + 2.7]], '#f7fbff', '#9fb8c8', 0.05); rect(ctx, x - 0.3, y, 0.6, 1.3, '#5d4037'); }
+          else if (r1 > 0.62) { for (let i = 0; i < 3; i++) poly(ctx, [[x - (1 - i * 0.25) * s, y + (0.4 + i * 0.9) * s], [x + (1 - i * 0.25) * s, y + (0.4 + i * 0.9) * s], [x, y + (1.8 + i * 0.9) * s]], i % 2 ? '#2e5e3e' : '#3b7350'); }
+          else { circle(ctx, x, y + 0.95, 0.3, ['#e53935', '#1e88e5', '#fdd835'][Math.abs(k) % 3]); circle(ctx, x, y + 1.42, 0.17, '#ffcc99'); rect(ctx, x - 0.25, y + 0.2, 0.5, 0.45, '#8d6e63'); line(ctx, [[x + 0.2, y + 1], [x + 0.9, y + 1.25]], '#333', 0.05); line(ctx, [[x + 0.9, y + 1.25], [x + 0.9, y + 0.3]], '#333', 0.02); }
+          break;
+        case 'candy': {
+          const N = ['#ff5fa2', '#7ed957', '#ffb52e', '#38b6ff', '#a66bff'], c = N[Math.floor(r2 * 5)];
+          if (r1 < 0.7) { const h = 2.1 * s; line(ctx, [[x, y], [x, y + h]], '#fff', 0.16); circle(ctx, x, y + h + 0.6 * s, 0.8 * s, c, shade(c, -0.25), 0.06); ctx.beginPath(); for (let i = 0; i <= 22; i++) { const a = i * 0.55, q = 0.68 * s * (1 - i / 24); ctx.lineTo(x + Math.cos(a) * q, y + h + 0.6 * s + Math.sin(a) * q); } ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.1; ctx.stroke(); }
+          else if (r1 < 0.87) { poly(ctx, [[x, y - 0.2], [x - 0.65 * s, y + 1.6 * s], [x + 0.65 * s, y + 1.6 * s]], '#d79a56', '#9c6a35', 0.05); circle(ctx, x, y + 1.95 * s, 0.75 * s, c); circle(ctx, x, y + 2.8 * s, 0.55 * s, N[(Math.floor(r2 * 5) + 2) % 5]); circle(ctx, x, y + 3.4 * s, 0.16 * s, '#d50000'); }
+          else { rect(ctx, x - 0.14, y, 0.28, 1.9 * s, '#fff'); circle(ctx, x, y + 2.4 * s, 1.05 * s, c); circle(ctx, x - 0.8 * s, y + 2 * s, 0.7 * s, shade(c, 0.2)); circle(ctx, x + 0.8 * s, y + 2.1 * s, 0.75 * s, shade(c, 0.1)); }
+          break;
+        }
+        case 'neon':
+          if (r1 > 0.78) { const c = ['#ff3d9a', '#29e0ff', '#4dff9d', '#ffd23d'][Math.abs(k) % 4]; rect(ctx, x - 0.06, y, 0.12, 2.2, '#444a5c'); rect(ctx, x - 1, y + 2.1, 2, 0.95, '#12142a', c, 0.12); this.lights.push([x, y + 2.5, 3.2]); }
+          else if (r1 > 0.6) { rect(ctx, x - 0.05, y, 0.1, 3, '#6b7285'); for (let i = 0; i < 3; i++) line(ctx, [[x - 0.6 + i * 0.12, y + 2 + i * 0.4], [x + 0.6 - i * 0.12, y + 2 + i * 0.4]], '#8a93a8', 0.06); circle(ctx, x, y + 3.05, 0.1, '#ff5252'); }
+          else { rect(ctx, x - 0.7, y, 1.4, 1.5, '#4a5064', '#2a2f40', 0.05); poly(ctx, [[x - 0.8, y + 1.5], [x + 0.8, y + 1.5], [x, y + 2.1]], '#3a4054'); }
           break;
         case 'reed':
           for (let i = 0; i < 4; i++) {
@@ -236,7 +296,7 @@ export class Renderer {
       return;
     }
     for (const pit of T.pitsIn(x0, x1)) {
-      if (pit.b < x0 || pit.a > x1) continue;
+      if (pit.b < x0 || pit.a > x1 || stage.pits.kind) continue;
       const gl = ctx.createLinearGradient(0, pit.level, 0, pit.level + 4);
       gl.addColorStop(0, 'rgba(255,140,0,0.5)'); gl.addColorStop(1, 'rgba(255,140,0,0)');
       ctx.fillStyle = gl; ctx.fillRect(pit.a - 1, pit.level, pit.b - pit.a + 2, 4);
@@ -250,7 +310,13 @@ export class Renderer {
     g.addColorStop(0, C.ground); g.addColorStop(1, C.groundDark);
     ctx.fillStyle = g; ctx.fill();
     // kivet maassa
-    for (let k = Math.floor(x0); k <= x1; k++) {
+    if (stage.roofs) { // talojen ikkunat
+      for (let x = Math.floor(x0 / 1.6) * 1.6; x < x1; x += 1.6) for (let j = 0; j < 9; j++) {
+        if (T.pitAt(x) && x > T.pitAt(x).a - 1.4 || T.pitAt(x + 1.1)?.a < x + 1.4) continue;
+        const r = hash32(Math.round(x * 10) * 13 + j, T.seed + 5), y = Math.min(T.raw0(x), T.raw0(x + 0.9)) - 1.9 - j * 1.7;
+        ctx.fillStyle = r < 0.45 ? '#ffd98a' : '#161a28'; ctx.fillRect(x + 0.2, y, 0.85, 0.95);
+      }
+    } else for (let k = Math.floor(x0); k <= x1; k++) {
       const r = hash32(k, T.seed + 5);
       if (r < 0.55) continue;
       const depth = 0.8 + hash32(k, T.seed + 6) * 5;
@@ -260,9 +326,11 @@ export class Renderer {
     }
     // laava
     for (const pit of T.pitsIn(x0, x1)) {
-      if (pit.b < x0 || pit.a > x1) continue;
+      if (pit.b < x0 || pit.a > x1 || stage.pits.kind === 'gap') continue;
+      if (pit.bridge) { this.bridges.push(pit); continue; }
       let floor = Infinity;
       for (let x = pit.a; x <= pit.b; x += 0.5) floor = Math.min(floor, T.height(x));
+      if (stage.pits.kind) { this.water(pit, floor); continue; }
       const lg = ctx.createLinearGradient(0, pit.level, 0, floor);
       lg.addColorStop(0, '#ffeb3b'); lg.addColorStop(0.25, '#ff9800'); lg.addColorStop(1, '#d32f2f');
       ctx.fillStyle = lg; ctx.fillRect(pit.a, floor - 0.6, pit.b - pit.a, pit.level - floor + 0.6);
@@ -276,6 +344,14 @@ export class Renderer {
     ctx.lineJoin = 'round';
     surface(); ctx.strokeStyle = C.topDark; ctx.lineWidth = 0.8; ctx.stroke();
     ctx.strokeStyle = C.top; ctx.lineWidth = 0.42; ctx.stroke();
+    for (const p of this.bridges) this.ropeBridge(T, p, C);
+    if (stage.weak) for (let x = Math.floor(x0 / 0.5) * 0.5; x < x1; x += 0.5) { // heikko jää
+      const w = T.weakAt(x + 0.25);
+      if (!w) continue;
+      line(ctx, [[x, T.height(x) - 0.12], [x + 0.5, T.height(x + 0.5) - 0.12]], '#3f86ad', 0.5);
+      if (hash32(Math.round(x * 2), T.seed + 43) < 0.5) line(ctx, [[x, T.height(x)], [x + 0.2, T.height(x) - 0.3], [x + 0.45, T.height(x + 0.45) - 0.05]], '#ffffff', 0.05);
+      if (x <= w.a + 0.01 && x + 0.5 > w.a) { const q = w.a - 3, y = T.height(q); rect(ctx, q - 0.05, y, 0.1, 1.4, '#6d4c41'); poly(ctx, [[q - 0.65, y + 1.3], [q + 0.65, y + 1.3], [q, y + 2.4]], '#ffeb3b', '#d32f2f', 0.12); rect(ctx, q - 0.05, y + 1.6, 0.1, 0.42, '#111'); rect(ctx, q - 0.05, y + 1.42, 0.1, 0.1, '#111'); }
+    }
     if (stage.road) {
       surface(-0.14); ctx.save(); ctx.setLineDash([1.6, 1.4]);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 0.07; ctx.stroke(); ctx.restore();
@@ -332,6 +408,18 @@ export class Renderer {
           ctx.strokeStyle = '#8d6038'; ctx.lineWidth = 0.035;
           for (const k of [0.5, 0.3]) { ctx.beginPath(); ctx.arc(o.c, cy, r * k, 0, 7); ctx.stroke(); }
           if (o.v > 0.5) { line(ctx, [[o.c + r * 0.6, cy + r * 0.6], [o.c + r * 1.1, cy + r * 1.3]], '#6d4528', 0.07); circle(ctx, o.c + r * 1.15, cy + r * 1.4, 0.16, '#3f8a34'); }
+          break;
+        }
+        case 'vent': {
+          const y0 = Math.min(gy(L), gy(R)) - 0.1, top = T.height(o.c);
+          rect(ctx, L + 0.1, y0, o.w - 0.2, top - y0, '#8f99ad', '#4a5064', 0.05); for (let i = 0; i < 3; i++) line(ctx, [[L + 0.25, y0 + 0.2 + i * 0.13], [R - 0.25, y0 + 0.2 + i * 0.13]], '#3a4154', 0.05); rect(ctx, L + 0.1, top - 0.1, o.w - 0.2, 0.1, '#ffb300');
+          break;
+        }
+        case 'jelly': {
+          const c = ['#ff4f8b', '#7ed957', '#ffb52e', '#38b6ff', '#a66bff'][Math.floor(o.v * 5)], pts = [[L, gy(L) - 0.3]], wob = Math.sin(now * 5 + o.c) * 0.04;
+          for (let i = 0; i <= 12; i++) { const x = L + (o.w * i) / 12; pts.push([x, T.height(x) + 0.05 + wob * Math.sin((i / 12) * Math.PI)]); }
+          pts.push([R, gy(R) - 0.3]); ctx.globalAlpha = 0.88; poly(ctx, pts, c, shade(c, -0.3), 0.08); ctx.globalAlpha = 1;
+          line(ctx, [[o.c - o.w * 0.26, T.height(o.c - o.w * 0.26) - 0.12], [o.c - o.w * 0.08, T.height(o.c - o.w * 0.08) - 0.12]], 'rgba(255,255,255,0.75)', 0.1);
           break;
         }
         case 'stump': {
@@ -522,7 +610,7 @@ export class Renderer {
     this.worldTf();
     const x0 = cam.x - W / 2 / cam.s - 2, x1 = cam.x + W / 2 / cam.s + 2;
     const labels = [];
-    this.lights = [];
+    this.lights = []; this.bridges = [];
     this.deco(T, stage, x0, x1);
     this.terrain(T, stage, x0, x1);
     this.obstacles(T, stage, x0, x1, world);
@@ -537,7 +625,11 @@ export class Renderer {
     }
     if (world.me) { drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1); this.shield(world.me, world.time); }
     this.drawParticles(dt);
+    for (const q of world.holes || []) { const y = T.height(q.x); ctx.beginPath(); ctx.ellipse(q.x, y - 0.1, 2.3, 0.5, 0, 0, 7); ctx.fillStyle = '#0f3f5e'; ctx.fill(); ctx.strokeStyle = '#f4fbff'; ctx.lineWidth = 0.12; ctx.stroke(); }
     if (stage.night) this.night(world, stage.night);
+    const wx = T.weatherAt((world.me?.state || cam).x);
+    if (wx) { this.screenTf(); weather2(ctx, W, H, wx, world.time, cam.x, cam.s); }
+    if (world.flash > 0) { this.screenTf(); ctx.fillStyle = `rgba(235,242,255,${world.flash * 0.45})`; ctx.fillRect(0, 0, W, H); }
     this.labels(labels);
   }
 }

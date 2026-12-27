@@ -1,7 +1,7 @@
 // 3D-radan palojen rakentaminen: maasto, reunat, esteet ja maisema valmiiksi puskureiksi.
 // Ei koske WebGL:ään eikä sivuun, joten tätä voi ajaa myös taustasäikeessä (chunkworker.js) – ajo ei nyi.
 import { Geo, tint, mix, packGeo, packGround, EMIT, LAVA, WATER } from './gl3.js';
-import { obstacleGeo, bridgeGeo, decoGeo } from './models3d.js';
+import { obstacleGeo, bridgeGeo, decoGeo, ropeBridgeGeo } from './models3d.js';
 import { hash32, noise, smooth01, clamp } from './world.js';
 
 export const CH = 20; // radan palan pituus (m): pieni pala = ei nykäystä puhelimessa
@@ -21,6 +21,10 @@ export const S3 = {
   vuoristorata: { road: '#a47b4f', top: '#a47b4f', kind: 3, n: 0 },
   yoajo: { road: '#7b5f42', top: '#3f8238', edge: 'guard', n: 7 },
   jaatikko: { road: '#a9d8ee', top: '#eefaff', dirt: '#7fb3d0', kind: 2, edge: 'poles', n: 6 },
+  viidakko: { road: '#8d6742', top: '#43a038', edge: 'stones', side: [0.55, 0.3], n: 13, bumpy: 0.9, pit: [0.42, 0.36, 0.26], water: '#2f8c8a' },
+  kaupunki: { road: '#5b6274', top: '#6d7488', edge: 'roof', n: 0, pit: [0.2, 0.2, 0.26] },
+  jarvi: { road: '#c4e4f3', top: '#f2fafe', dirt: '#9fc9de', kind: 2, edge: 'poles', side: [0.03, 0.03], bumpy: 0.3, n: 4, pit: [0.36, 0.5, 0.6], water: '#1d5f86' },
+  karkkimaa: { road: '#e9b98a', top: '#ff9fd2', dirt: '#8a5636', edge: 'candy', n: 7, bumpy: 1.1 },
   metsa: { road: '#855f3b', top: '#4a8a2a', edge: 'wood', n: 13 },
 };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -56,7 +60,7 @@ export class ChunkBuilder {
     const chunk = { k, org, lights: [] };
     // maanpinta
     const half = [0, R * 0.2, R * 0.4, R * 0.6, R * 0.8, R];
-    if (st.coaster) half.push(W);
+    if (T.deck) half.push(W);
     else { half.push((R + W) / 2, W); if (!st.ceiling) half.push(W + 0.7, W + 1.5, W + 4, W + 9, W + 17, W + 27, W + 42); }
     const cols = [...half.slice(1).reverse().map(v => -v), ...half], nc = cols.length, step = this.low ? 1 : 0.5, nr = Math.round((s1 - s0) / step) + 1;
     const pos = [];
@@ -70,14 +74,14 @@ export class ChunkBuilder {
     const verts = [], idx = [];
     for (let i = 0; i < nr; i++) {
       const x = s0 + i * step, pit = st.pits && T.pitAt(x), rp = st.ramps && T.rampAt(x);
-      const hx = T.h0(x), warn = pit && x < pit.a && x > pit.a - 3.5 || rp && x > rp.p + rp.len * 0.62 ? 1 : 0;
+      const hx = T.h0(x), warn = pit && !pit.bridge && x < pit.a && x > pit.a - 3.5 || rp && x > rp.p + rp.len * 0.62 ? 1 : 0;
       for (let j = 0; j < nc; j++) {
         const at = (a, b) => pos[(i + 1 + a) * nc + clamp(j + b, 0, nc - 1)], q = at(0, 0), u = at(1, 0), d = at(-1, 0), r = at(0, 1), l = at(0, -1);
         const n = norm(cross([r[0] - l[0], r[1] - l[1], r[2] - l[2]], [u[0] - d[0], u[1] - d[1], u[2] - d[2]]));
         const z = cols[j], dep = Math.abs(z) <= W ? q[1] + org.y - hx : 0;
         let t = [0.5, 0.5, 0.5];
         if (dep < -0.1) t = t.map(v => v * (1 + Math.max(-0.35, dep * 0.3)));
-        if (pit && x > pit.a - 0.3) t = [0.42, 0.3, 0.27];
+        if (pit && x > pit.a - 0.3) t = S.pit || [0.42, 0.3, 0.27];
         verts.push(q[0], q[1], q[2], n[0], n[1], n[2], t[0], t[1], t[2], warn, x - Math.floor(s0 / 80 + 1e-6) * 80, z);
         if (i < nr - 1 && j < nc - 1) { const a = i * nc + j; idx.push(a, a + nc, a + 1, a + 1, a + nc, a + nc + 1); }
       }
@@ -104,10 +108,18 @@ export class ChunkBuilder {
       } else if (o.type !== 'crater') { place(o.c, o.z, T.h0(o.c), 0, 1, Math.atan(slope(o.c))); obstacleGeo(g, o, 0, C); }
       g.m = null;
     }
+    if (st.weak) this.weakIce(g, s0, s1, place, rel);
     for (const pit of T.pitsIn(s0 - 20, s1 + 20)) {
       if (!inC(pit.a)) continue;
+      if (pit.bridge) { ropeBridgeGeo(g, pit, (x, dz, dy) => rel(x, T.deckY(pit, x) + dy, pit.zb + dz)); }
+      if (st.pits.kind === 'gap') { // katu talojen välissä: pimeää ja autojen valoja
+        const y0 = pit.level - 5, r = q => hash32(Math.round(pit.a) * 7 + q, T.seed + 71);
+        g.quad(rel(pit.a - 1, y0, -W), rel(pit.b + 1, y0, -W), rel(pit.b + 1, y0, W), rel(pit.a - 1, y0, W), '#0b0d18');
+        for (let i = 0; i < 6; i++) { const x = pit.a + 0.8 + (i % 2) * (pit.w - 1.6), z = (r(i) * 2 - 1) * (W - 1); g.quad(rel(x - 0.2, y0 + 0.1, z), rel(x + 0.2, y0 + 0.1, z), rel(x + 0.2, y0 + 0.1, z + 0.5), rel(x - 0.2, y0 + 0.1, z + 0.5), i % 2 ? '#ff4d4d' : '#fff3c4', EMIT); }
+        continue;
+      }
       const zz = [-W - 34, -W - 14, -W, 0, W, W + 14, W + 34], m = (pit.a + pit.b) / 2;
-      for (const [a, b] of [[pit.a - 0.4, m], [m, pit.b + 0.4]]) for (let i = 0; i < 6; i++) f.quad(rel(a, pit.level, this.limZ(a, zz[i])), rel(b, pit.level, this.limZ(b, zz[i])), rel(b, pit.level, this.limZ(b, zz[i + 1])), rel(a, pit.level, this.limZ(a, zz[i + 1])), '#ff9800', LAVA);
+      for (const [a, b] of [[pit.a - 0.4, m], [m, pit.b + 0.4]]) for (let i = 0; i < 6; i++) f.quad(rel(a, pit.level, this.limZ(a, zz[i])), rel(b, pit.level, this.limZ(b, zz[i])), rel(b, pit.level, this.limZ(b, zz[i + 1])), rel(a, pit.level, this.limZ(a, zz[i + 1])), S.water || '#ff7a1a', S.water ? WATER : LAVA);
     }
     chunk.solid = g.empty ? null : packGeo(g); chunk.fluid = f.empty ? null : packGeo(f);
     return chunk;
@@ -130,8 +142,15 @@ export class ChunkBuilder {
       });
       else if (S.edge === 'poles') seg(8, x => { place(x, s * (W + 0.5), y(x, s * (W + 0.5))); g.box(-0.05, 0.05, -0.2, 1.7, -0.05, 0.05, '#e8501e'); g.box(-0.055, 0.055, 1.1, 1.4, -0.055, 0.055, '#ffffff'); g.m = null; });
       else if (S.edge === 'beacon') seg(12, (x, i) => { place(x, s * (W + 0.6), y(x, s * (W + 0.6))); g.cyl('y', 0, -0.2, 0, 0.12, 0.9, '#d9dde2', 6, 0.08); g.sph(0, 0.8, 0, 0.13, s < 0 ? '#4fc3f7' : '#ff5252', { seg: 6, mt: EMIT }); g.m = null; });
+      else if (S.edge === 'candy') seg(6, (x, i) => { // polkagrisit
+        const z = s * (W + 0.7); place(x, z, y(x, z), s * 1.57);
+        for (let q = 0; q < 6; q++) g.cyl('y', 0, -0.2 + q * 0.32, 0, 0.11, 0.32, q & 1 ? '#ffffff' : i & 1 ? '#e53965' : '#2bb5c9', 6, 0.11, { caps: false });
+        for (let q = 0; q < 4; q++) { const a = (q / 4) * 3.14, b = ((q + 1) / 4) * 3.14, P = t => [0.26 - Math.cos(t) * 0.26, 1.7 + Math.sin(t) * 0.3, 0]; g.tube([P(a), P(b)], 0.11, q & 1 ? '#ffffff' : i & 1 ? '#e53965' : '#2bb5c9', 6); }
+        g.m = null;
+      });
       else if (S.edge === 'stones') seg(5, (x, i) => { if (skip(x)) return; const r = hash32(i * 2 + (s > 0), T.seed + 88), z = s * (W + 0.7 + r * 0.5); place(x, z, y(x, z), r * 6); g.sph(0, -0.1, 0, 0.55 + r * 0.45, tint(C.stone, r * 0.3 - 0.1), { seg: 6, sy: 0.9, jit: 0.4, seed: r * 90, half: true }); g.m = null; });
     }
+    if (st.roofs) this.city(g, chunk, s0, s1, place, rel);
     if (st.coaster) {
       const low = x => -34 + 5 * noise(x / 80, T.seed + 640 | 0);
       this.lowY = low;
@@ -173,8 +192,8 @@ export class ChunkBuilder {
     if (!cave) seg(13, x => {
       const k = T.curv(x + 12);
       if (Math.abs(k) < 0.0105 / Math.sqrt(T.curveL) || skip(x)) return;
-      const d = Math.sign(k), z = -d * (W + (st.coaster ? 0.5 : 1.3)); // d = +1: tie kääntyy oikealle
-      place(x, z, st.coaster ? T.h0(x) + 0.4 : y(x, z), d * 0.35);
+      const d = Math.sign(k), z = -d * (W + (T.deck ? 0.5 : 1.3)); // d = +1: tie kääntyy oikealle
+      place(x, z, T.deck ? T.h0(x) + 0.4 : y(x, z), d * 0.35);
       g.box(0, 0.08, -0.3, 1.0, -0.06, 0.06, '#555555'); g.box(-0.02, 0.05, 0.9, 1.9, -0.95, 0.95, '#1c1c1c');
       for (const o of [-0.45, 0.35]) { const a = z0 => o + d * z0; g.quad([-0.05, 1.85, a(-0.2)], [-0.05, 1.85, a(0.05)], [-0.05, 1.4, a(0.4)], [-0.05, 1.4, a(0.12)], '#ffca28', EMIT); g.quad([-0.05, 0.95, a(-0.2)], [-0.05, 0.95, a(0.05)], [-0.05, 1.4, a(0.4)], [-0.05, 1.4, a(0.12)], '#ffca28', EMIT); }
       g.m = null;
@@ -182,7 +201,8 @@ export class ChunkBuilder {
     seg(100, x => {
       if (x < 50 || x === this.finishAt) return;
       const z = cave ? W - 1.1 : W + 0.4;
-      place(x, z, st.coaster ? T.h0(x) : y(x, z), -0.12);
+      if (T.pitAt(x)) return;
+      place(x, z, T.deck ? T.h0(x) : y(x, z), -0.12);
       g.box(0, 0.1, -0.3, 2.0, -0.07, 0.07, '#795548'); g.box(-0.04, 0.06, 1.5, 2.7, -1.25, 1.25, '#795548'); g.box(-0.06, 0.0, 1.58, 2.62, -1.17, 1.17, '#fafafa'); g.text(String(x), -0.075, 2.1, 0, 0.66, '#263238'); g.m = null;
     });
     const gate = (x, txt, col) => {
@@ -198,6 +218,72 @@ export class ChunkBuilder {
     };
     gate(3, 'LÄHTÖ', '#2e7d32');
     if (this.finishAt) gate(this.finishAt, 'MAALI', '#c62828');
+  }
+  // Heikko jää: tumma, säröinen laikku tien poikki ja varoituskyltit
+  weakIce(g, s0, s1, place, rel) {
+    const T = this.T, W = T.wall, y = (x, d) => T.h0(x) + d;
+    for (let x = s0; x < s1; x++) {
+      const w = T.weakAt(x + 0.02) || T.weakAt(x + 0.98);
+      if (!w) continue;
+      const a = Math.max(w.a, x), b = Math.min(w.b, x + 1);
+      for (let j = -4; j < 4; j++) { const z0 = (j * W) / 4, z1 = z0 + W / 4; g.quad(rel(a, y(a, 0.05), z0), rel(b, y(b, 0.05), z0), rel(b, y(b, 0.05), z1), rel(a, y(a, 0.05), z1), tint('#5f9fc0', (hash32(x * 9 + j, T.seed + 41) - 0.5) * 0.22)); }
+      for (let i = 0; i < 2; i++) { // säröt
+        const r = q => hash32(x * 11 + i * 5 + q, T.seed + 43), z = (r(1) * 2 - 1) * (W - 1), dz = (r(2) - 0.5) * 3, q = 0.05;
+        g.quad(rel(x + 0.05, y(x, 0.08), z), rel(x + 0.95, y(x + 0.95, 0.08), z + dz), rel(x + 0.95, y(x + 0.95, 0.08), z + dz + q), rel(x + 0.05, y(x, 0.08), z + q), '#f4fbff');
+      }
+      if (Math.floor(w.a) === x) for (const s of [-1, 1]) {
+        const xs = w.a - 5, z = s * (W - 0.4);
+        place(xs, z, T.h0(xs)); g.box(0, 0.08, -0.3, 1.3, -0.05, 0.05, '#6d4c41'); g.m = null;
+        place(xs - 0.03, z, T.h0(xs) + 1.6); g.tri([0, -0.55, -0.7], [0, -0.55, 0.7], [0, 0.7, 0], '#d32f2f', EMIT); g.tri([-0.02, -0.42, -0.5], [-0.02, -0.42, 0.5], [-0.02, 0.48, 0], '#ffeb3b', EMIT); g.text('!', -0.04, -0.06, 0, 0.6, '#111111', EMIT); g.m = null;
+      }
+    }
+  }
+  // Kaupunki: ajetaan talojen katoilla. Kaide, talojen seinät ja naapuritalot ikkunoineen.
+  city(g, chunk, s0, s1, place, rel) {
+    const T = this.T, W = T.wall, NEON = ['#ff3d9a', '#29e0ff', '#b26bff', '#ffd23d', '#4dff9d'];
+    const bk = x => { const r = T.stage.pits; let k = Math.floor((x - r.start) / r.every); if (k >= 0) { const p = T.pitSpan(k); if (x > p.a + p.w / 2) k++; } return Math.max(0, k); };
+    for (let x = s0; x < s1 - 0.01; x += 2) {
+      const e = Math.min(x + 2, s1), pit = T.pitAt(x + 1) || T.pitAt(x) || T.pitAt(e), id = bk(x + 1), neon = NEON[Math.floor(hash32(id, T.seed + 61) * 5)];
+      for (const s of [-1, 1]) {
+        const A = T.h0(x), B = T.h0(e), P = (q, h, z = W) => rel(q ? e : x, (q ? B : A) + h, s * z);
+        if (!pit || e < pit.a) {
+          g.quad(P(0, 0), P(1, 0), P(1, 0.55), P(0, 0.55), '#7d8598'); g.quad(P(0, 0.55), P(1, 0.55), P(1, 0.55, W + 0.35), P(0, 0.55, W + 0.35), '#9aa2b5');
+          g.quad(P(0, 0.3, W - 0.02), P(1, 0.3, W - 0.02), P(1, 0.42, W - 0.02), P(0, 0.42, W - 0.02), neon, EMIT);
+          g.quad(P(0, 0.55, W + 0.35), P(1, 0.55, W + 0.35), P(1, -24, W + 0.35), P(0, -24, W + 0.35), '#23263a');
+        }
+      }
+    }
+    // päätyjen seinät kuilun reunoille
+    for (const pit of T.pitsIn(s0 - 20, s1 + 20)) for (const x of [pit.a, pit.b]) if (x >= s0 && x < s1) { const q = x === pit.a ? x + 0.25 : x - 0.25, h = T.h0(x === pit.a ? x - 0.3 : x + 0.3); for (let z = -W + 1; z < W - 1; z += 2.2) for (let j = 0; j < 3; j++) if (hash32(Math.round(z * 10 + j * 77 + x), T.seed + 66) < 0.55) g.quad(rel(q, h - 2.2 - j * 1.7, z), rel(q, h - 2.2 - j * 1.7, z + 1.1), rel(q, h - 1.3 - j * 1.7, z + 1.1), rel(q, h - 1.3 - j * 1.7, z), '#ffd98a', EMIT); }
+    // naapuritalot
+    const D = 14;
+    for (let i = Math.ceil(s0 / D); i * D < s1; i++) for (const s of [-1, 1]) for (let row = 0; row < (this.low ? 1 : 2); row++) {
+      const r = q => hash32((i * 2 + (s > 0)) * 31 + row * 13 + q, T.seed + 1301), x = i * D + r(1) * 4, z = this.limZ(x, s * (W + 11 + row * 20 + r(2) * 7));
+      if (x < -10 || Math.abs(z) < W + 9) continue;
+      const w = 4 + r(3) * 2, d = 4 + r(4) * 3, h0 = T.h0(x) * 0.5, top = h0 + (row ? 4 : -3) + r(5) * (row ? 22 : 13), base = -30, col = tint('#262b44', (r(6) - 0.5) * 0.4);
+      place(x, z, 0, 0); const f = s * -d; // julkisivu tielle päin
+      g.box(-w, w, base, top, -d, d, col); g.box(-w - 0.15, w + 0.15, top, top + 0.4, -d - 0.15, d + 0.15, tint(col, 0.25));
+      const lit = ['#ffd98a', '#ffe9b8', '#9fd8ff'][Math.floor(r(7) * 3)];
+      for (let j = 0; j < (row ? 5 : 6); j++) for (let c = 0; c < 4; c++) {
+        const y = top - 1.6 - j * 2.1, on = q => hash32(Math.floor(r(8) * 1e5) + j * 8 + c + q * 50, 7) < 0.5;
+        if (on(0)) { const x0 = -w + 0.6 + (c * (2 * w - 1)) / 4; g.quad([x0, y, f * 1.004], [x0 + 1, y, f * 1.004], [x0 + 1, y + 1, f * 1.004], [x0, y + 1, f * 1.004], lit, EMIT); }
+        if (!row && on(1)) { const z0 = -d + 0.5 + (c * (2 * d - 1)) / 4; g.quad([-w - 0.02, y, z0], [-w - 0.02, y, z0 + 1], [-w - 0.02, y + 1, z0 + 1], [-w - 0.02, y + 1, z0], lit, EMIT); }
+      }
+      if (r(9) < 0.5) { // neonkyltti katolla
+        const n = NEON[Math.floor(r(10) * 5)], q = Math.floor(r(11) * 3), y = top + 1.7;
+        g.box(-0.08, 0.08, top, y, f * 0.5 - 0.08, f * 0.5 + 0.08, '#444a5c');
+        if (q === 0) g.text(['HOTEL', 'TAXI', 'KAHVI', 'RALLI', 'LAHTI'][Math.floor(r(12) * 5)], -0.1, y + 0.9, f * 0.5, 1.8, n, EMIT);
+        else if (q === 1) { g.sph(0, y + 0.8, f * 0.5, 0.9, n, { seg: 8, mt: EMIT }); } else { g.box(-0.1, 0.1, y, y + 2.2, f * 0.5 - 1.6, f * 0.5 + 1.6, '#12142a'); for (const t of [0.15, 2.0]) g.box(-0.14, 0.14, y + t - 0.1, y + t + 0.1, f * 0.5 - 1.6, f * 0.5 + 1.6, n, EMIT); g.text('MM', -0.16, y + 1.1, f * 0.5, 1.2, '#ffffff', EMIT); }
+      }
+      g.m = null;
+    }
+    for (let i = Math.ceil(s0 / 34); i * 34 < s1; i++) { // kattovalot
+      const x = i * 34 + 10, s = i & 1 ? 1 : -1;
+      if (x >= s1 || T.pitAt(x)) continue;
+      const n = NEON[Math.floor(hash32(i, T.seed + 62) * 5)], z = s * (W - 0.35);
+      place(x, z, T.h0(x)); g.cyl('y', 0, 0, 0, 0.09, 4.2, '#6b7285', 6, 0.07); g.sph(0, 4.3, 0, 0.3, n, { seg: 7, mt: EMIT }); g.m = null;
+      chunk.lights.push([x, T.h0(x) + 3.6, s * (W - 1.2), 15]);
+    }
   }
   scenery(g, chunk, k, s0, s1, place, rel) {
     const T = this.T, st = T.stage, S = this.S, C = st.colors, W = T.wall, n = Math.ceil((((S.n || 0) * CH) / 40) * (this.low ? 0.5 : 1));

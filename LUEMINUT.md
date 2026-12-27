@@ -114,11 +114,15 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 - **Autotalli**: 21 ajoneuvoa ja jokaiselle 4 päivitystä (moottori, jousitus, renkaat, tankki).
   Rakettiautossa on rakettimoottori, joka työntää kaasulla eteenpäin. Höyryjunassa on veturi
   ja kaksi nivelöityä matkustajavaunua.
-- **14 kenttää**, joilla on omat erikoisuutensa:
+- **18 kenttää**, joilla on omat erikoisuutensa:
   Niitty, Aavikko, Tunturi (liukas), Vuoristo (jyrkkä), Kuu (matala painovoima),
   Valtatie (asfaltti ja hyppyrit), Kaivos (katto – pää ei saa osua!), Suo (muta hidastaa),
   Mars (kevyt painovoima), Tulivuori (hyppää laavakuoppien yli), Vuoristorata (kiskot ja aallot),
-  Yöajo (vain ajovalot näkyvät), Jäätikkö (lähes nolla pito) ja Metsä (juurakkoinen polku).
+  Yöajo (vain ajovalot näkyvät), Jäätikkö (lähes nolla pito), Metsä (juurakkoinen polku),
+  Viidakko (riippusiltoja jokien yli – 3D:ssä pitää osua sillalle), Kaupunki yöllä (hypyt katolta katolle),
+  Järven jää (tumma, säröinen jää pettää, jos ajat hitaasti tai pysähdyt) ja Karkkimaa (hyytelömäet pomppauttavat ilmaan).
+- **Vaihteleva sää** useimmissa kentissä 700 metrin jälkeen: sade ja lumimyrsky vievät pitoa, sumu ja hiekkamyrsky
+  näkyvyyttä. Sää on kaikilla pelaajilla samassa kohdassa rataa.
 - Isäntä voi valita päivityssäännön: omat päivitykset, ei päivityksiä tai kaikki täysillä
   (reilu kisa).
 
@@ -158,6 +162,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
   - `js/chunk3d.js` – 3D-radan maasto ja maisema (kenttien 3D-värit: taulukko `S3`), `js/chunkworker.js` rakentaa sen taustasäikeessä
   - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
   - `js/gl3.js` – pieni WebGL-moottori
+  - `js/weather.js` – sateen, lumen ja sumun piirto
   - `js/itemplay.js`, `js/items.js`, `shared/items.js` – esineet radalla; `shared/cup.js` – cup ja joukkueet
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka
 

@@ -4,6 +4,18 @@
 // kuten ennen. Kenttä voi ohittaa tämän omalla airG-arvollaan (Kuu: 1 = aitoa leijuntaa).
 export const AIR_GRAVITY = 2;
 
+// Sää vaihtuu pätkittäin, kun on ajettu riittävän pitkälle (WEATHER_FROM). Kaikilla sama, koska se riippuu paikasta radalla.
+// grip = pitokerroin, haze = näkyvyyden heikkeneminen (0…1), col = utuisen ilman väri, dark = hämäryys
+export const WEATHER_FROM = 700, WEATHER_SEG = 420;
+export const WEATHER = {
+  rain: { name: 'Sade', icon: '🌧️', text: 'Alkaa sataa – rata on liukas!', grip: 0.76, haze: 0.45, col: '#8b9aa6', dark: 0.25 },
+  storm: { name: 'Ukkonen', icon: '⛈️', text: 'Ukkosmyrsky – pito katoaa!', grip: 0.7, haze: 0.6, col: '#56616e', dark: 0.45 },
+  fog: { name: 'Sumu', icon: '🌫️', text: 'Sumua edessä – hidasta!', grip: 1, haze: 1, col: '#cdd5da', dark: 0.05 },
+  snow: { name: 'Lumimyrsky', icon: '🌨️', text: 'Lumimyrsky – liukasta ja huono näkyvyys!', grip: 0.66, haze: 0.8, col: '#e8f0f5', dark: 0.05 },
+  sand: { name: 'Hiekkamyrsky', icon: '🌪️', text: 'Hiekkamyrsky – näkyvyys katoaa!', grip: 0.86, haze: 0.9, col: '#d3a868', dark: 0.12 },
+  candy: { name: 'Strösselisade', icon: '🍬', text: 'Strösselisade!', grip: 1, haze: 0, col: '#ffd1ec', dark: 0 },
+};
+
 export const STAGES = {
   niitty: {
     name: 'Niitty', desc: 'Vihreitä kumpuja – hyvä aloituskenttä.',
@@ -15,7 +27,7 @@ export const STAGES = {
       { wl: 8, a: 0.25, g: 0.0008, max: 0.9 },
     ],
     colors: { sky: ['#4fa9f0', '#cdeeff'], far: '#9cc9a6', mid: '#74b07a', ground: '#7a4e26', groundDark: '#4e2f16', top: '#5cc23f', topDark: '#3c8f2a', stone: '#9a6a3b', dust: '#a57c4c' },
-    deco: 'tree', zoom: 1, sun: true,
+    deco: 'tree', zoom: 1, sun: true, weather: ['rain', 'fog'],
   },
   aavikko: {
     name: 'Aavikko', desc: 'Isoja dyynejä ja liukasta hiekkaa.',
@@ -27,7 +39,7 @@ export const STAGES = {
       { wl: 9, a: 0.2, g: 0.0005, max: 0.6 },
     ],
     colors: { sky: ['#f0a54f', '#ffeec4'], far: '#e9b77a', mid: '#dca25d', ground: '#d9a35c', groundDark: '#a8712f', top: '#f3cd82', topDark: '#cf9d4e', stone: '#b5823f', dust: '#e8c48a' },
-    deco: 'cactus', zoom: 1, sun: true,
+    deco: 'cactus', zoom: 1, sun: true, weather: ['sand'],
   },
   tunturi: {
     name: 'Tunturi', desc: 'Lunta ja jäätä – pito on huono!',
@@ -39,7 +51,7 @@ export const STAGES = {
       { wl: 7, a: 0.25, g: 0.0006, max: 0.8 },
     ],
     colors: { sky: ['#7fa7c9', '#e8f4fc'], far: '#bfd3e3', mid: '#a3bdd0', ground: '#6b7f91', groundDark: '#435260', top: '#ffffff', topDark: '#c9dff0', stone: '#8396a8', dust: '#ffffff' },
-    deco: 'pine', zoom: 1, sun: false,
+    deco: 'pine', zoom: 1, sun: false, weather: ['snow'],
   },
   vuoristo: {
     name: 'Vuoristo', desc: 'Jyrkkiä nousuja kohti huippua. Vakioauto ei jaksa kaikista: viritä moottoria ja renkaita.',
@@ -53,7 +65,7 @@ export const STAGES = {
       { wl: 6, a: 0.3, g: 0.001, max: 0.9 },
     ],
     colors: { sky: ['#6c8fb8', '#dce8f2'], far: '#8796aa', mid: '#6d7f93', ground: '#6d6258', groundDark: '#433b34', top: '#7fa350', topDark: '#5b7a35', stone: '#8a7d70', dust: '#9a8c7c' },
-    deco: 'rock', zoom: 1, sun: true,
+    deco: 'rock', zoom: 1, sun: true, weather: ['fog', 'snow', 'rain'],
   },
   kuu: {
     name: 'Kuu', desc: 'Matala painovoima – lennä pitkälle!',
@@ -74,7 +86,7 @@ export const STAGES = {
     octaves: [{ wl: 120, a: 3, g: 0.003, max: 10 }, { wl: 40, a: 1, g: 0.002, max: 3 }],
     ramps: { start: 120, every: 150, len: 16, h: 3.2 },
     colors: { sky: ['#5aa7e8', '#d8efff'], far: '#a7b8c8', mid: '#8ca39a', ground: '#7d6b55', groundDark: '#40352a', top: '#3d3f44', topDark: '#22252a', stone: '#8a8a8a', dust: '#9a9a9a' },
-    deco: 'lamp', road: true, zoom: 0.95, sun: true,
+    deco: 'lamp', road: true, zoom: 0.95, sun: true, weather: ['rain', 'fog'],
   },
   kaivos: {
     name: 'Kaivos', desc: 'Maanalainen kaivos – varo kattoa, ettei pää kolahda!',
@@ -93,7 +105,7 @@ export const STAGES = {
     obst: { bog: 0.5, log: 0.15, bridge: 0.4 },
     octaves: [{ wl: 95, a: 2.5, g: 0.003, max: 8 }, { wl: 28, a: 0.8, g: 0.0015, max: 2.6 }, { wl: 6, a: 0.25, g: 0.001, max: 0.6 }],
     colors: { sky: ['#8aa1a0', '#dde6db'], far: '#7f9a86', mid: '#62806a', ground: '#4f3d2a', groundDark: '#2a2016', top: '#5d4b2e', topDark: '#3b3020', stone: '#6e5a40', dust: '#5a4a30' },
-    deco: 'reed', zoom: 1,
+    deco: 'reed', zoom: 1, weather: ['fog', 'rain'],
   },
   mars: {
     name: 'Mars', desc: 'Punainen planeetta: kevyt painovoima, kraattereita ja putoavia meteoriitteja!',
@@ -101,7 +113,7 @@ export const STAGES = {
     obst: { rock: 0.22, crater: 0.3, meteor: 0.75 },
     octaves: [{ wl: 85, a: 6, g: 0.005, max: 26, ridge: true }, { wl: 28, a: 2, g: 0.003, max: 7 }, { wl: 8, a: 0.3, g: 0.0005, max: 0.6 }],
     colors: { sky: ['#c96a3c', '#f4c7a2'], far: '#b85d36', mid: '#9c4a2a', ground: '#a4512c', groundDark: '#5a2914', top: '#d0703e', topDark: '#a4512c', stone: '#7a3a1e', dust: '#e09a6a' },
-    deco: 'rock', zoom: 0.9, sun: true,
+    deco: 'rock', zoom: 0.9, sun: true, weather: ['sand'],
   },
   tulivuori: {
     name: 'Tulivuori', desc: 'Laavakuoppia – hyppää yli tai palat! Kaukana kuopat levenevät: viritä autoa.',
@@ -126,7 +138,7 @@ export const STAGES = {
     obst: { rock: 0.25 },
     octaves: [{ wl: 70, a: 5, g: 0.004, max: 18 }, { wl: 24, a: 2, g: 0.0025, max: 6 }, { wl: 8, a: 0.25, g: 0.0008, max: 0.9 }],
     colors: { sky: ['#03050f', '#141d3d'], far: '#121a33', mid: '#18243f', ground: '#3b2a1a', groundDark: '#140e08', top: '#2f6b2a', topDark: '#1d4a1a', stone: '#4a3a2a', dust: '#666666' },
-    deco: 'tree', night: 0.88, stars: true, moon: true, zoom: 1,
+    deco: 'tree', night: 0.88, stars: true, moon: true, zoom: 1, weather: ['rain', 'fog'],
   },
   jaatikko: {
     name: 'Jäätikkö', desc: 'Peilijäätä ja jäälohkareita – pito on lähes olematon!',
@@ -135,7 +147,7 @@ export const STAGES = {
     obst: { ice: 0.32 },
     octaves: [{ wl: 60, a: 6, g: 0.005, max: 20 }, { wl: 22, a: 2, g: 0.003, max: 6 }],
     colors: { sky: ['#9fd3f0', '#f0fbff'], far: '#cde8f5', mid: '#afd6ea', ground: '#7fb3d0', groundDark: '#2f5f7f', top: '#e8f8ff', topDark: '#9fd0ea', stone: '#b8e0f2', dust: '#ffffff' },
-    deco: 'crystal', zoom: 1, sun: true,
+    deco: 'crystal', zoom: 1, sun: true, weather: ['snow'],
   },
   metsa: {
     name: 'Metsä', desc: 'Metsäpolku täynnä kaatuneita puita, kantoja ja kiviä.',
@@ -144,7 +156,48 @@ export const STAGES = {
     obst: { log: 0.26, stump: 0.3, rock: 0.14 },
     octaves: [{ wl: 55, a: 4, g: 0.004, max: 16 }, { wl: 15, a: 1.2, g: 0.002, max: 3.5 }, { wl: 3, a: 0.18, g: 0.0003, max: 0.45 }],
     colors: { sky: ['#7cb8d8', '#d6efe0'], far: '#4f8a5a', mid: '#3a7046', ground: '#5b3b22', groundDark: '#24170c', top: '#4a8a2a', topDark: '#2e6a1c', stone: '#7a5a3a', dust: '#7a5a3a' },
-    deco: 'forest', zoom: 1, sun: true,
+    deco: 'forest', zoom: 1, sun: true, weather: ['rain', 'fog'],
+  },
+  viidakko: {
+    name: 'Viidakko', desc: 'Riippusiltoja jokien yli: osu sillalle tai hyppää! Lianoja, mutaa ja kaatuneita puita.',
+    coinMul: 1.3,
+    gravity: 9.81, grip: 0.9, drag: 0.35, trend: 0.0,
+    obst: { log: 0.2, rock: 0.14, bog: 0.16, bridge: 0 },
+    octaves: [{ wl: 62, a: 4.2, g: 0.004, max: 15 }, { wl: 21, a: 1.5, g: 0.0022, max: 4.5 }, { wl: 6, a: 0.2, g: 0.0004, max: 0.5 }],
+    // bridge: kuinka moni joki on leveä ja siltaa pitkin ylitettävä; muut hypätään
+    pits: { kind: 'water', start: 120, every: 125, kick: 9, kickH: 1.5, depth: 4, w0: 3.4, wInc: 0.0024, wMax: 9.5, bridge: 0.55, bw0: 9, bw1: 15, sag: 0.9 },
+    colors: { sky: ['#5fae8f', '#dff3d0'], far: '#5f9a6a', mid: '#3f7a48', ground: '#5a3f24', groundDark: '#22160c', top: '#3f9a35', topDark: '#256b22', stone: '#7a7d62', dust: '#7a5a3a' },
+    deco: 'jungle', zoom: 1, sun: true, weather: ['rain', 'storm'],
+  },
+  kaupunki: {
+    name: 'Kaupunki yöllä', desc: 'Hypi katolta katolle neonvalojen keskellä. Älä putoa väliin!',
+    coinMul: 1.5,
+    gravity: 9.81, grip: 1.1, trend: 0.0,
+    obst: { vent: 0.3 },
+    octaves: [{ wl: 48, a: 0.9, g: 0.0012, max: 2.2 }],
+    roofs: { up: 0.9, down: 2.2 }, // naapurikattojen korkeusero enintään ylös / alas
+    pits: { kind: 'gap', start: 95, every: 92, kick: 9, kickH: 1.5, depth: 14, w0: 3.6, wInc: 0.0026, wMax: 10 },
+    colors: { sky: ['#070a1e', '#3a1f52'], far: '#1a1838', mid: '#141230', ground: '#262a3a', groundDark: '#0c0e18', top: '#5a6072', topDark: '#ff3d9a', stone: '#4a5064', dust: '#8a8fa3' },
+    deco: 'neon', night: 0.5, stars: true, moon: true, zoom: 0.95, weather: ['rain', 'storm'],
+  },
+  jarvi: {
+    name: 'Järven jää', desc: 'Heikko jää pettää alta, jos jäät siihen – pidä vauhti yllä ja hyppää railojen yli!',
+    coinMul: 1.4,
+    gravity: 9.81, grip: 0.42, trend: 0.0,
+    obst: { ice: 0.26 },
+    octaves: [{ wl: 80, a: 1.6, g: 0.002, max: 4.5 }, { wl: 26, a: 0.7, g: 0.0012, max: 2 }],
+    pits: { kind: 'water', start: 210, every: 170, kick: 11, kickH: 1.7, depth: 3.5, w0: 3, wInc: 0.0018, wMax: 8 },
+    weak: { start: 110, every: 95, len: 17, vary: 12 }, // heikon jään kohdat (m)
+    colors: { sky: ['#8fb9d6', '#f3fafe'], far: '#c5d9e6', mid: '#a8c4d6', ground: '#8cc3dc', groundDark: '#1f4f6e', top: '#eaf7fd', topDark: '#a9d3e8', stone: '#b8d6e4', dust: '#ffffff' },
+    deco: 'hut', zoom: 1, sun: true, weather: ['snow', 'fog'],
+  },
+  karkkimaa: {
+    name: 'Karkkimaa', desc: 'Hyytelömäet pomppauttavat ilmaan! Helppo ja hauska kenttä pienimmillekin.',
+    gravity: 8, airG: 1.35, grip: 1.1, trend: 0.0, late: 0.5,
+    obst: { jelly: 0.5 },
+    octaves: [{ wl: 72, a: 4, g: 0.003, max: 13 }, { wl: 25, a: 1.4, g: 0.0016, max: 4 }],
+    colors: { sky: ['#8ed0ff', '#ffe3f3'], far: '#ffb8dc', mid: '#f58fc4', ground: '#7a4a30', groundDark: '#3f2416', top: '#ff9fd2', topDark: '#d9589f', stone: '#fff0b8', dust: '#ffe0f0' },
+    deco: 'candy', zoom: 1, sun: true, weather: ['candy'],
   },
 };
 

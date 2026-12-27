@@ -1,7 +1,7 @@
 // 3D-rata: sama pituussuuntainen fysiikka kuin 2D-pelissä (world.js), mutta tiellä on leveys, mutkat ja reunat.
 // Koordinaatit: x = matka tien keskilinjaa pitkin, y = korkeus, z = sivusuunta (oikea +).
 import { AIR_GRAVITY } from '../shared/data.js';
-import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG, bogDip, plankUp } from './world.js';
+import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG, bogDip, plankUp, overPit } from './world.js';
 
 const DS = 1; // keskilinjan laskentaväli (m)
 
@@ -11,8 +11,9 @@ export class Terrain3 extends Terrain {
     const st = this.stage;
     this.is3d = true;
     this.lz = 0; this.tw = 0.75;                 // näytteenottokaista: auton z ja puolikas raideväli
+    this.deck = !!(st.coaster || st.roofs);           // rata on ilmassa: ei piennarta
     this.road = st.coaster ? 5 : 5.5;            // ajoradan puolileveys
-    this.wall = st.coaster ? 5.7 : st.ceiling ? 7.4 : 9; // reunavalli – tästä ei pääse ulos
+    this.wall = st.coaster ? 5.7 : st.roofs ? 6.6 : st.ceiling ? 7.4 : 9; // reunavalli – tästä ei pääse ulos
     // huono pito tai kevyt painovoima → loivemmat mutkat
     this.curveL = clamp(9.81 / (st.grip * st.gravity), 1, 2.4) * (st.road ? 1.5 : st.coaster ? 1.25 : 1);
     this.px = [0]; this.pz = [0]; this.pth = [this.theta(this.x0)];
@@ -91,6 +92,8 @@ export class Terrain3 extends Terrain {
           out.push({ ...o, hw, z: full ? 0 : (z0 < 0 ? -1 : 1) * (R + 0.6 - hw) });
           break;
         }
+        case 'vent': out.push({ ...o, hw: 0.9 + r(3) * 0.8, z: z0 * (R - 1) }); if (r(2) < 0.4) out.push({ ...o, hw: 0.9, c: o.c + 5, z: wrap(z0 * (R - 1) + 5, 1), v: 1 - o.v }); break;
+        case 'jelly': out.push({ ...o, hw: 2.2 + r(3) * 1.2, z: z0 * (R - 2) }); break;
         case 'crater': out.push({ ...o, hw: o.w * 0.5, z: z0 * (R - 2) }); break;
         case 'bog': out.push({ ...o, hw: this.wall + 40, z: 0, zb: z0 * (R - 2.6), hwb: 2.1 }); break;
       }
@@ -119,6 +122,7 @@ export class Terrain3 extends Terrain {
         const r = o.type === 'bog' ? o.w / 2 + 0.7 : o.type === 'crater' ? o.w * 0.86 : o.w / 2;
         if (o.c + r > a && o.c - r < b) (l ||= []).push(o);
       }
+      if (this.stage.pits?.bridge) { const p = this.pitAt(a) || this.pitAt(b); if (p?.bridge && p.a - 0.9 < b && p.b + 0.9 > a) (l ||= []).push(p); else { const q = this.pitAt(a - 1); if (q?.bridge && q.b + 0.9 > a) (l ||= []).push(q); } }
       ob.push(l);
     }
     return ob[i];
@@ -130,6 +134,9 @@ export class Terrain3 extends Terrain {
     switch (o.type) {
       case 'rock': case 'ice': { const p = u * u + q * q; return p < 1 ? o.h * Math.pow(1 - p, 0.6) : 0; }
       case 'stump': { const p = u * u + q * q; return p < 1 ? o.h * Math.sqrt(1 - p * p) : 0; }
+      case 'vent': return Math.abs(q) < 1 && Math.abs(u) < 1 ? o.h * Math.pow(1 - Math.pow(u, 4), 0.5) : 0;
+      case 'jelly': { const p = u * u + q * q; return p < 1 ? o.h * (1 - p) : 0; }
+      case 'pit': return x > o.a - 0.8 && x < o.b + 0.8 && Math.abs(z - o.zb) < o.hwb ? Math.max(0, this.deckY(o, x) - this.h0(x)) : 0; // riippusilta
       case 'log': return Math.abs(q) < 1 && Math.abs(u) < 1 ? o.h * Math.sqrt(1 - u * u) : 0;
       case 'crater': {
         const p = Math.hypot(u, q);
@@ -155,12 +162,14 @@ export class Terrain3 extends Terrain {
   // Akselin korkeus: vasemman ja oikean pyörän keskiarvo; pyörien väliin jäävä este nostaa pohjasta
   obsLane(x, ps) {
     const c = this.sumH(ps, x, this.lz);
+    if (ps[0].type === 'pit') return c; // riippusilta: auto on joko sillalla tai ei
     if (this.tw < 0.3) return c;
     const m = (this.sumH(ps, x, this.lz - this.tw) + this.sumH(ps, x, this.lz + this.tw)) / 2;
     return c > 0 ? Math.max(m, c * 0.7) : m;
   }
+  jellyAt(x) { const ps = this.partsAt(x); return ps ? ps.find(o => o.type === 'jelly' && ((x - o.c) / (o.w / 2)) ** 2 + ((this.lz - o.z) / o.hw) ** 2 < 0.75) || null : null; }
   dragAt(x) {
-    let d = Math.abs(this.lz) > this.road + 0.2 && !this.stage.coaster ? 0.8 : 0; // piennar hidastaa
+    let d = Math.abs(this.lz) > this.road + 0.2 && !this.deck ? 0.8 : 0; // piennar hidastaa
     const ps = this.stage.obst?.bog ? this.partsAt(x) : null;
     if (ps) for (const o of ps) if (o.type === 'bog' && x > o.a + 0.4 && x < o.b - 0.4 && !(o.bridge && Math.abs(this.lz - o.zb) < o.hwb)) d += BOG_DRAG;
     return d;
@@ -196,7 +205,9 @@ export class Pickups3 extends Pickups {
         c.x0 = c.x; c.lane = (r(1) * 2 - 1) * (T.road - 1.9); c.amp = (r(2) * 2 - 1) * 1.8;
       } else { c.x0 = p.x0; c.lane = p.lane; c.amp = p.amp; }
       c.z = clamp(c.lane + c.amp * Math.sin((c.x - c.x0) * 0.42), -T.road + 0.7, T.road - 0.7);
-      c.y = T.heightAt(c.x, c.z) + 0.95;
+      const pit = T.pitAt(c.x);
+      if (pit?.bridge) c.z = clamp(pit.zb + (c.z - c.lane) * 0.3, pit.zb - 1.4, pit.zb + 1.4); // kolikot opastavat sillalle
+      c.y = pit && !pit.bridge && c.x > pit.a - 1 ? overPit(pit, c.x) : T.heightAt(c.x, c.z) + 0.95;
     }
   }
 }
@@ -229,7 +240,7 @@ export function stepLateral(car, dt, steer, assist) {
     let acc = 0;
     if (car.crashed) { car.vz *= 1 - 2 * h; }
     else if (!air) {
-      const grip = Math.max(car.slick < 0.5 ? 1.2 : 3.2, car.mu * car.slick * car.g * Math.max(0.4, Math.cos(car.a)));
+      const grip = Math.max(car.slick < 0.5 ? 1.2 : 2.6, car.mu * car.grab * car.g * Math.max(0.4, Math.cos(car.a)));
       const rmax = Math.min((sp * 0.55) / car.wb, (1.25 * grip) / Math.max(sp, 3));
       let r = car.st * rmax * (v < 0 ? -1 : 1);
       r += assist * k * v - assist * 2.6 * car.psi * (1 - Math.min(1, Math.abs(car.st) * 1.5)) * Math.min(1, sp / 4);

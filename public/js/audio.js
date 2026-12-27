@@ -172,6 +172,9 @@ export class Sound {
   }
   coin() { this.blip(1300, 0.07, 'square', 0.05, 500); }
   fuel() { this.blip(500, 0.12, 'triangle', 0.2, 200); this.blip(800, 0.15, 'triangle', 0.2, 300, 0.1); }
+  crack() { this.blip(1700, 0.05, 'square', 0.07, -1200); this.blip(900, 0.09, 'sawtooth', 0.07, -700, 0.06); this.noise(0.12, 0.35); }
+  splash() { this.noise(0.9, 0.6); this.blip(420, 0.35, 'sine', 0.14, -330); }
+  thunder() { this.noise(1.8, 0.55); this.blip(70, 1.1, 'sawtooth', 0.09, -35); }
   crash() { this.noise(0.5, 0.5); }
   beep(hi) { this.blip(hi ? 880 : 440, hi ? 0.4 : 0.15, 'square', 0.1); }
   flip(n) { for (let i = 0; i < Math.min(n, 5); i++) this.blip(600 + i * 150, 0.14, 'triangle', 0.18, 300, i * 0.08); }

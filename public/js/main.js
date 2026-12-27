@@ -1,5 +1,6 @@
 // Mäkimestari LAN – asiakas: käyttöliittymä, verkko ja pelisilmukka.
 import {
+  WEATHER,
   STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, MODE_INFO, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
   ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME, COIN_MUL, upgradeInfo,
@@ -812,7 +813,7 @@ function startGame(m, spectate) {
     coinsRun: 0, coinsPending: 0, coinSendT: 1, maxX: 0, done: false, endT: 0, endReason: null,
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
     meteors: [], meteorDone: new Set(), craterHits: new Map(),
-    gear: me?.gear || [], itemsOk: !!me?.items, nitroT: 0, reviveX: null,
+    gear: me?.gear || [], itemsOk: !!me?.items, holes: [], nitroT: 0, reviveX: null,
     best: bestOf(S.profile, st),
   };
   S.game.team = me?.team ?? null;
@@ -849,7 +850,7 @@ function finishRun(reason) {
   flushCoins();
   send({ t: 'done', dist: g.maxX, reason, r: g.round });
   sendState();
-  const txt = { crash: g.lava ? 'Paloit laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Voitit!' }[reason];
+  const txt = { crash: g.lava ? FELL[g.stage.pits?.kind || (g.stage.weak ? 'water' : 'lava')][0] : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Voitit!' }[reason];
   toast(txt, reason === 'finish' || reason === 'last' ? '#ffd54f' : '#ff7043', 3, true);
   if (reason === 'crash') snd.crash();
 }
@@ -867,6 +868,17 @@ function sendState() {
   send({ t: 'st', s, d: g.maxX, r: g.round });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
+const FELL = { lava: ['Paloit laavaan!', 'Laavaan!'], water: ['Upposit!', 'Molskis!'], gap: ['Putosit katolta!', 'Putosit!'] };
+function splash(car) { for (let i = 0; i < 34; i++) fx(car.x + (Math.random() - 0.5) * 3, car.y + 0.2, car.vx * 0.2 + (Math.random() - 0.5) * 5, 3 + Math.random() * 5, i % 3 ? '#e1f5fe' : '#81d4fa', 0.14 + Math.random() * 0.1, 0.9); }
+const sunk = g => (g.sinkT ? Math.min(2.4, g.sinkT * 1.7) : 0); // kuinka syvällä uppoava auto on
+// ---------- sää ----------
+function weather(g, x, dt) {
+  const w = g.T.weatherAt(x), type = w && w.k > 0.12 ? w.type : null;
+  if (type !== g.wx) { g.wx = type; if (type && !g.done) { const I = WEATHER[type]; toast(`${I.icon} ${I.text}`, '#e1f5fe', 2.4); } }
+  // ukkonen: yksittäinen kirkastus ja jyrähdys 6–14 s välein
+  g.flash = Math.max(0, (g.flash || 0) - dt * 2.5);
+  if (type === 'storm') { g.boltT = (g.boltT ?? 3) - dt; if (g.boltT <= 0) { g.boltT = 6 + Math.random() * 8; g.flash = 0.8; setTimeout(() => snd.thunder(), 350); } }
+}
 // ---------- esineet radalla ----------
 const IT = itemPlay({ me: () => S.id, send, toast, snd, vib, fx, addCoins, btn: $('#btn-item') });
 $('#btn-item').addEventListener('pointerdown', e => { e.preventDefault(); IT.use(S.game, S.gh || []); });
@@ -1088,6 +1100,24 @@ function updateGame(dt, ghosts = []) {
       if (g.combo > 1) { g.comboT -= dt; if (g.comboT <= 0) { g.combo = 1; toast('Kerroin nollautui', '#bbb', 1); } }
     }
     // laava
+    // heikko jää: hidas auto painaa sen rikki (seisten ~1,7 s, yli 8 m/s ei koskaan)
+    const wi = g.stage.weak && canDrive && car.groundedAny ? g.T.weakAt(car.x) : null;
+    if (wi) {
+      const was = g.ice || 0;
+      g.ice = was + (Math.max(0, 1 - car.speed / 8) / 1.7) * dt;
+      if (was < 0.3 && g.ice >= 0.3) { toast('Jää rakoilee – kaasua!', '#80d8ff', 1.3, true); snd.crack(); vib(60); }
+      if (was < 0.7 && g.ice >= 0.7) { snd.crack(); vib(90); }
+      if (g.ice >= 1 && !car.crashed) { car.crashed = true; g.lava = true; g.ice = 0; g.sinkT = 0.01; g.holes.push({ x: car.x, z: car.z || 0 }); snd.splash(); vib(300); splash(car); }
+    } else if (g.ice) g.ice = Math.max(0, g.ice - dt * 2);
+    if (g.sinkT) { g.sinkT = car.crashed ? g.sinkT + dt : 0; }
+    // pitkä auto voi jäädä kuilun reunojen väliin kiinni: parin sekunnin päästä se luiskahtaa pohjalle
+    const wp = g.stage.pits && canDrive ? g.T.pitAt(car.x) : null;
+    g.wedgeT = wp && !wp.bridge && car.x > wp.a - 1 && car.speed < 0.7 ? (g.wedgeT || 0) + dt : 0;
+    if (!car.crashed && (car.inLava() || g.wedgeT > 2.5)) {
+      const kind = g.stage.pits.kind || (g.wedgeT > 2.5 ? 'lava' : null);
+      g.wedgeT = 0;
+      if (kind) { car.crashed = true; g.lava = true; if (kind === 'water') { snd.splash(); splash(car); g.sinkT = 0.01; } else snd.crash(); vib(300); }
+    }
     if (!car.crashed && car.inLava()) {
       car.crashed = true; g.lava = true;
       snd.crash(); vib(300);
@@ -1103,7 +1133,7 @@ function updateGame(dt, ghosts = []) {
     if (car.crashed && g.respawnT > 0 && g.reviveX != null) { /* odotetaan nousua */ }
     else if (car.crashed) {
       g.combo = 1;
-      if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? 'Laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
+      if (race) { if (g.respawnT <= 0) { g.respawnT = 1.5; toast(g.lava ? FELL[g.stage.pits?.kind || (g.stage.weak ? 'water' : 'lava')][1] : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', '#ff7043', 1.4, true); g.lava = false; } }
       else { g.endT += dt; if (g.endT > 1.4) finishRun('crash'); }
     } else if (g.fuel <= 0) {
       // bensa loppui: auto rullaa niin kauan kuin liikkuu – kanisterin osuminen pelastaa
@@ -1252,7 +1282,7 @@ function hud(g, ghosts) {
     txt(fmt(g.coinsRun), fx + 24 * sc, fy + fh + 30 * sc, 20, '#ffd54f');
     // matka
     const race = g.settings.mode === 'race';
-    txt(`${fmt(g.maxX)} m${race ? ` / ${g.settings.raceLen} m` : ''}`, W / 2, pad + 16 * sc, 30, '#fff', 'center');
+    txt(`${g.wx ? `${WEATHER[g.wx].icon} ` : ''}${fmt(g.maxX)} m${race ? ` / ${g.settings.raceLen} m` : ''}`, W / 2, pad + 16 * sc, 30, '#fff', 'center');
     if (!race && g.best) txt(`Ennätys ${fmt(g.best)} m`, W / 2, pad + 42 * sc, 13, g.maxX > g.best ? '#7CFC00' : '#ddd', 'center');
     // kerroin
     if (g.combo > 1) {
@@ -1380,7 +1410,7 @@ function hud3(g, ghosts, sc, pad, txt) {
   for (let d = x0; d <= x0 + 59; d += 0.5) ctx.lineTo(X(d), Y(T.height(car.x + d)));
   ctx.lineTo(x + w, y + h + 4); ctx.closePath();
   ctx.fillStyle = g.stage.colors.top; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
-  if (g.stage.pits) { ctx.fillStyle = '#ff7a1a'; for (const p of T.pitsIn(car.x + x0, car.x + x0 + 60)) { const yl = Y(p.level); ctx.fillRect(X(p.a - car.x), yl, (p.b - p.a) * S, y + h - yl); } }
+  if (g.stage.pits) { ctx.fillStyle = { water: '#4fb3d9', gap: '#0b0d18' }[g.stage.pits.kind] || '#ff7a1a'; for (const p of T.pitsIn(car.x + x0, car.x + x0 + 60)) { const yl = Y(p.level); ctx.fillRect(X(p.a - car.x), yl, (p.b - p.a) * S, y + h - yl); } }
   for (const f of g.P.fuel) if (!f.taken && Math.abs(f.x - car.x - 20) < 32) { ctx.fillStyle = '#ff5a4a'; ctx.fillRect(X(f.x - car.x) - 2.5 * sc, Y(f.y) - 6 * sc, 5 * sc, 7 * sc); }
   const K = S * 2.1, ic = carIcon(g.vid, g.col, K * R.dpr); // auto suurennettuna, jotta asento näkyy
   ctx.translate(X(0), Y(car.y) - 0.55 * K); ctx.rotate(-car.a); ctx.drawImage(ic, -4 * K, -3 * K, 8 * K, 6 * K);
@@ -1442,10 +1472,12 @@ function step(now) {
     if (!g.v3) updateCamera(dt, target, g.stage);
     const world = {
       T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
-      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
+      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y - sunk(g), a: car.a, wheels: sunk(g) ? car.wh.map(w => ({ ...w, y: w.y - sunk(g) })) : car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
         speed: car.speed, steer: car.st || 0, crashed: car.crashed || g.done } : null,
       ghosts, items: g.it.on ? { boxes: g.it.boxes.list, oils: g.it.oils, balls: IT.balls(g, ghosts) } : null,
     };
+    world.holes = g.holes; const wxAt = car || ghosts.find(gh => gh.name === g.watchName)?.state;
+    if (wxAt) weather(g, wxAt.x, dt); world.flash = g.flash;
     const fr = g.it.frost > 0 ? '1' : '0';
     if (S.frost !== fr) $('#frost').style.opacity = S.frost = fr;
     if (!car && g.it.on) { IT.update(g, dt, ghosts, false); g.it.boxes.gen((ghosts.find(gh => gh.name === g.watchName)?.state.x || 0) + 260); }

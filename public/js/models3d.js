@@ -357,6 +357,19 @@ export function obstacleGeo(g, o, y, C) {
       for (let i = 0; i < 3; i++) { const z = (o.v * 7.3 + i * 0.37) % 1 * 1.6 - 0.8; g.tube([[0, cy + r * 0.7, z * o.hw], [-0.1, cy + r + 0.2, z * o.hw + 0.12]], 0.05, '#5f3d22'); }
       break;
     }
+    case 'vent': { // ilmanvaihtokone
+      const w = o.w / 2 * 0.86, c = tint('#8f99ad', (o.v - 0.5) * 0.2);
+      g.box(-w, w, y - 0.1, y + o.h, -o.hw, o.hw, c); g.box(-w - 0.04, w + 0.04, y + o.h - 0.08, y + o.h, -o.hw - 0.04, o.hw + 0.04, '#c3cad8');
+      for (let i = 0; i < 3; i++) g.box(-w - 0.02, -w, y + 0.08 + i * o.h * 0.26, y + 0.12 + i * o.h * 0.26, -o.hw * 0.8, o.hw * 0.8, '#3a4154');
+      for (const s of [-1, 1]) g.box(-w - 0.05, -w, y + o.h - 0.2, y + o.h - 0.08, s * o.hw * 0.8 - 0.12, s * o.hw * 0.8 + 0.12, '#ffb300', EMIT);
+      break;
+    }
+    case 'jelly': {
+      const c = ['#ff4f8b', '#7ed957', '#ffb52e', '#38b6ff', '#a66bff'][Math.floor(o.v * 5)];
+      g.sph(0, y - 0.06, 0, 1, c, { seg: 14, sx: o.w / 2, sy: o.h + 0.08, sz: o.hw, half: true });
+      for (let i = 0; i < 7; i++) { const a = i * 2.4 + o.v * 9, q = 0.35 + (i % 3) * 0.17, px = Math.cos(a) * q, pz = Math.sin(a) * q; g.sph(px * o.w / 2, y + (1 - q * q) * o.h * 0.98, pz * o.hw, 0.1, '#ffffff', { seg: 5, sy: 0.5 }); }
+      break;
+    }
     case 'stump':
       g.cyl('y', 0, y - 0.15, 0, o.w * 0.56, o.h + 0.13, '#7a4e2a', 10, o.w * 0.42, { capCol: '#d2a56e' });
       g.cyl('y', 0, y + o.h - 0.02, 0, o.w * 0.22, 0.012, '#a87844', 9);
@@ -367,6 +380,17 @@ export function bridgeGeo(g, len, y0, y1, hwb) { // pitkospuut
   const n = Math.max(4, Math.round(len / 0.34));
   for (let i = 0; i < n; i++) { const a = i / n, b = (i + 0.86) / n, ya = y0 + (y1 - y0) * a, yb = y0 + (y1 - y0) * b; g.quad([a * len, ya, -hwb], [b * len, yb, -hwb], [b * len, yb, hwb], [a * len, ya, hwb], tint('#b07d48', ((i * 7) % 5) * 0.05 - 0.1)); }
   for (const s of [-1, 1]) { g.tube([[0, y0 - 0.06, s * hwb], [len, y1 - 0.06, s * hwb]], 0.1, '#6d4528'); for (const t of [0, 0.5, 1]) { const x = len * t, y = y0 + (y1 - y0) * t; g.box(x - 0.06, x + 0.06, y - 1, y + 0.75, s * (hwb + 0.1) - 0.06, s * (hwb + 0.1) + 0.06, '#8d5a32'); g.box(x - 0.07, x + 0.07, y + 0.6, y + 0.75, s * (hwb + 0.1) - 0.07, s * (hwb + 0.1) + 0.07, '#ffffff'); } }
+}
+
+// Riippusilta: at(x, dz, dy) = piste sillan kannella
+export function ropeBridgeGeo(g, p, at) {
+  const a = p.a - 0.8, L = p.w + 1.6, n = Math.round(L / 0.42), W = p.hwb;
+  for (let i = 0; i < n; i++) { const x0 = a + (i / n) * L, x1 = a + ((i + 0.8) / n) * L, c = tint('#b98a55', ((i * 7) % 5) * 0.06 - 0.14); g.quad(at(x0, -W, 0.02), at(x1, -W, 0.02), at(x1, W, 0.02), at(x0, W, 0.02), c); }
+  const m = Math.max(4, Math.round(L / 1.6));
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < m; i++) { const x0 = a + (i / m) * L, x1 = a + ((i + 1) / m) * L; for (const h of [-0.06, 0.5, 1.0]) g.tube([at(x0, s * W, h), at(x1, s * W, h)], h < 0 ? 0.08 : 0.045, '#d8b878', 4); if (i) g.tube([at(x0, s * W, 0), at(x0, s * W, 1)], 0.03, '#d8b878', 3); }
+    for (const x of [a, a + L]) { g.tube([at(x, s * (W + 0.05), -1), at(x, s * (W + 0.05), 1.7)], 0.16, '#6d4528', 6); g.tube([at(x, s * (W + 0.05), 1.7), at(x, s * (W + 0.05), 1.95)], 0.2, '#e53935', 6); }
+  }
 }
 
 // ---------- kerättävät ----------
@@ -405,6 +429,15 @@ export function oilGeo() {
   return g;
 }
 
+export function holeGeo() { // auton mentävä reikä jäässä
+  const g = new Geo();
+  for (const [r, c, y] of [[2.6, '#f4fbff', 0], [2.2, '#0f3f5e', 0.02]]) for (let i = 0; i < 14; i++) {
+    const R = k => r * (0.85 + 0.25 * Math.sin((k % 14) * 5.1)), a = (i / 14) * TAU, b = ((i + 1) / 14) * TAU;
+    g.tri([0, y, 0], [Math.cos(a) * R(i), y, Math.sin(a) * R(i)], [Math.cos(b) * R(i + 1), y, Math.sin(b) * R(i + 1)], c);
+  }
+  return g;
+}
+
 // ---------- maisema ----------
 // Piirtää koristeen kohdalleen (g.at asetettu juureen). r1, r2 ∈ [0,1): satunnaisuus.
 export function decoGeo(g, type, r1, r2, C, k) {
@@ -431,6 +464,48 @@ export function decoGeo(g, type, r1, r2, C, k) {
       g.cyl('y', 0, -0.2, 0, 0.3 * s, 2.7 * s, '#4f8a3c', 8, 0.26 * s); g.sph(0, 2.5 * s, 0, 0.26 * s, '#4f8a3c', { seg: 8 });
       g.tube([[0, 1.1 * s, 0], [0, 1.2 * s, 0.75 * s], [0, 2.0 * s, 0.75 * s]], 0.17 * s, '#5a9a45', 7); g.tube([[0, 1.4 * s, 0], [0, 1.5 * s, -0.65 * s], [0, 2.1 * s, -0.65 * s]], 0.16 * s, '#5a9a45', 7);
       break;
+    case 'jungle': {
+      if (r1 < 0.3) { // iso lehtikasvi, joskus kukka
+        const n = 7, c = mix('#2f8a3a', '#7cc24a', r2);
+        for (let i = 0; i < n; i++) { const a = (i / n) * TAU + r2 * 5, q = (0.9 + (i % 3) * 0.3) * s, x = Math.cos(a), z = Math.sin(a), px = -z * 0.28 * s, pz = x * 0.28 * s, h = (0.8 + (i & 1) * 0.5) * s; g.quad([0, 0, 0], [x * q * 0.55 + px, h, z * q * 0.55 + pz], [x * q * 1.15, h * 0.75, z * q * 1.15], [x * q * 0.55 - px, h, z * q * 0.55 - pz], tint(c, (i % 3) * 0.1 - 0.1)); }
+        if (r2 > 0.6) { g.tube([[0, 0, 0], [0, 1.2 * s, 0]], 0.05, '#4f8a3c', 4); g.sph(0, 1.3 * s, 0, 0.24 * s, r2 > 0.8 ? '#ff5fa2' : '#ffb300', { seg: 6, jit: 0.3, seed }); }
+        break;
+      }
+      if (r1 < 0.65) { // palmu
+        const h = (4 + r2 * 3) * s * 0.8, bx = (r2 - 0.5) * 2.2, P = t => [bx * t * t, h * t, bx * 0.4 * t * t];
+        for (let i = 0; i < 4; i++) g.tube([P(i / 4), P((i + 1) / 4)], (0.24 - i * 0.03) * s, i & 1 ? '#8a6a45' : '#7a5c3a', 6);
+        const T0 = P(1);
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + r1 * 9, x = Math.cos(a), z = Math.sin(a), L = 2.1 * s, px = -z * 0.36 * s, pz = x * 0.36 * s, A = [T0[0] + x * L * 0.5, T0[1] + 0.45 * s, T0[2] + z * L * 0.5], B = [T0[0] + x * L, T0[1] - 0.55 * s, T0[2] + z * L], c = i & 1 ? '#3f9a3a' : '#57b045';
+          g.tri(T0, [A[0] + px, A[1], A[2] + pz], [A[0] - px, A[1], A[2] - pz], c); g.tri([A[0] + px, A[1], A[2] + pz], B, [A[0] - px, A[1], A[2] - pz], tint(c, -0.12)); }
+        for (let i = 0; i < 3; i++) g.sph(T0[0] + Math.cos(i * 2.1) * 0.2, T0[1] - 0.15, T0[2] + Math.sin(i * 2.1) * 0.2, 0.17 * s, '#6d4c2f', { seg: 5 });
+        break;
+      }
+      // iso viidakkopuu ja lianat
+      const h = 5 + r2 * 4, c = mix('#1f6b2c', '#3f9438', r2);
+      g.cyl('y', 0, -0.4, 0, 0.5 * s, h, '#5a4330', 7, 0.26 * s, { caps: false });
+      g.sph(0, h, 0, 2.5 * s, c, { seg: 7, sy: 0.65, jit: 0.3, seed }); g.sph(1.2 * s, h - 1.2 * s, 0.7 * s, 1.5 * s, tint(c, -0.15), { seg: 6, sy: 0.7, jit: 0.3, seed: seed + 3 });
+      for (let i = 0; i < 3; i++) { const a = i * 2.2 + r2 * 6, x = Math.cos(a) * 1.7 * s, z = Math.sin(a) * 1.7 * s; g.tube([[x, h - 0.4, z], [x * 1.05, h - 2.2 - i * 0.7, z * 1.05]], 0.05, '#5f9a3c', 3); }
+      break;
+    }
+    case 'hut':
+      if (r1 > 0.72) { // pilkkikoppi
+        const c = ['#c62828', '#1565c0', '#2e7d32', '#f9a825'][Math.floor(r2 * 4)];
+        g.box(-1, 1, 0, 1.9, -0.9, 0.9, c); g.ext([[-1.2, 1.85], [1.2, 1.85], [0, 2.6]], 1.1, '#f7fbff'); g.box(-0.35, 0.35, 0, 1.45, -0.93, -0.9, '#5d4037'); g.box(0.45, 0.6, 2.1, 3.0, 0.3, 0.45, '#444444');
+      } else if (r1 > 0.45) decoGeo(g, 'pine', r1 * 0.6, r2, C, k); // saaren kuusi
+      else if (r1 > 0.25) { g.cyl('y', 0, -0.1, 0, 0.45, 0.14, '#17425e', 10); g.cyl('y', 0.8, 0, 0, 0.2, 0.42, '#8d6e63', 8); g.tube([[0.7, 0.4, 0], [0.05, 0.75, 0]], 0.025, '#212121', 3); g.sph(0.8, 0.72, 0, 0.3, ['#e53935', '#1e88e5', '#fdd835'][Math.abs(k) % 3], { seg: 7, sy: 1.2 }); g.sph(0.78, 1.18, 0, 0.17, '#ffcc99', { seg: 6 }); g.sph(0.78, 1.28, 0, 0.18, '#37474f', { seg: 6, half: true }); } // pilkkijä
+      else g.sph(0, -0.2, 0, 1.3 * s, '#ffffff', { seg: 7, sy: 0.5, jit: 0.3, seed, half: true });
+      break;
+    case 'candy': {
+      const N = ['#ff5fa2', '#7ed957', '#ffb52e', '#38b6ff', '#a66bff', '#ff6b5f'], c = N[Math.floor(r2 * 6)], c2 = N[Math.floor(r2 * 36) % 6];
+      if (r1 < 0.36) { // tikkari
+        const h = (2.2 + r2 * 1.6) * s, R = 0.85 * s; g.cyl('y', 0, -0.2, 0, 0.09, h + 0.2, '#ffffff', 6, 0.09, { caps: false });
+        g.cyl('x', -0.13, h + R * 0.8, 0, R, 0.26, c, 14); for (const x of [-0.14, 0.14]) for (let i = 0; i < 9; i++) { const a = i * 0.75, b = a + 0.75, q = R * (0.92 - i * 0.095), u = q - R * 0.09; g.quad([x, h + R * 0.8 + Math.sin(a) * q, Math.cos(a) * q], [x, h + R * 0.8 + Math.sin(b) * u, Math.cos(b) * u], [x, h + R * 0.8 + Math.sin(b) * (u - 0.12 * s), Math.cos(b) * (u - 0.12 * s)], [x, h + R * 0.8 + Math.sin(a) * (q - 0.12 * s), Math.cos(a) * (q - 0.12 * s)], '#ffffff'); }
+      } else if (r1 < 0.6) { g.cyl('y', 0, -0.2, 0, 0.8 * s, 0.9 * s, c, 10, 0.6 * s, { caps: false }); g.sph(0, 0.7 * s, 0, 0.6 * s, c, { seg: 10, half: true, sy: 0.8 }); for (let i = 0; i < 6; i++) g.sph(Math.cos(i * 1.05) * 0.62 * s, (0.2 + (i & 1) * 0.35) * s, Math.sin(i * 1.05) * 0.62 * s, 0.06, '#ffffff', { seg: 4 }); } // karkkinappi
+      else if (r1 < 0.82) { // jäätelötötterö
+        g.cyl('y', 0, -0.3, 0, 0.12 * s, 1.9 * s, '#d79a56', 9, 0.75 * s); g.sph(0, 1.95 * s, 0, 0.85 * s, c, { seg: 9, jit: 0.08, seed }); g.sph(0, 2.85 * s, 0, 0.65 * s, c2, { seg: 9, jit: 0.08, seed: seed + 1 }); g.sph(0, 3.55 * s, 0, 0.2 * s, '#d50000', { seg: 7 });
+      } else { g.cyl('y', 0, -0.3, 0, 0.2 * s, 2 * s, '#ffffff', 6, 0.16 * s, { caps: false }); g.sph(0, 2.5 * s, 0, 1.25 * s, c, { seg: 8, jit: 0.22, seed }); g.sph(0.7 * s, 1.9 * s, 0.4 * s, 0.8 * s, tint(c, 0.25), { seg: 7, jit: 0.22, seed: seed + 2 }); } // hattarapuu
+      break;
+    }
     case 'rock': g.sph(0, -0.2, 0, 1.1 * s, tint(C.stone, (r2 - 0.5) * 0.3), { seg: 7, sy: 0.9 + r2 * 0.7, sz: 0.8 + r2 * 0.6, jit: 0.4, seed, half: true }); break;
     case 'crater':
       if (r1 > 0.93) { g.cyl('y', 0, 0, 0, 0.04, 2.6, '#cccccc', 5); g.box(-0.02, 0.02, 1.8, 2.6, 0, 1.3, ['#e53935', '#1e88e5', '#fdd835'][Math.abs(k) % 3]); }

@@ -1,5 +1,5 @@
 // Maasto, kerättävät esineet ja ajoneuvofysiikka.
-import { STAGES, AIR_GRAVITY } from '../shared/data.js';
+import { STAGES, AIR_GRAVITY, WEATHER, WEATHER_FROM, WEATHER_SEG } from '../shared/data.js';
 
 export function hash32(i, seed) {
   let h = Math.imul(i ^ 0x27d4eb2d, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
@@ -34,6 +34,8 @@ export function lateHard(x) {
 export const OBST_SEG = 28, BOG_DRAG = 4.5;
 // Suonsilmän syvyys kohdassa x: loiva painanne, jonka poistumisreuna on loivempi – auto vajoaa ja nousee pehmeästi eikä pomppaa
 export const bogDip = (o, x) => o.h * 0.6 * Math.min(smooth01((x - o.a) / (o.w * 0.4)), smooth01((o.b - x) / (o.w * 0.6)));
+// Kolikon korkeus kuopan päällä: hypyn kaaressa, ei kuopan pohjalla
+export const overPit = (p, x) => { const t = clamp((x - p.a) / p.w, 0, 1); return p.ya + (p.yb - p.ya) * t + 1.6 + 1.5 * Math.sin(t * Math.PI); };
 // Pitkospuiden korkeus maasta: päät viistottu
 export const plankUp = (o, x) => 0.12 * smooth01(Math.min(x - o.a + 0.6, o.b + 0.6 - x) / 1.2);
 
@@ -61,6 +63,7 @@ export class Terrain {
       h += amp * n;
     });
     const ramp = smooth01((x - 12) / 45);
+    if (st.roofs) h += this.roofLevel(x);
     return h * ramp + st.trend * Math.max(0, x - 30) * smooth01((x - 30) / 80);
   }
   // Hyppyri (Valtatie): palauttaa {p, len, h} jos x osuu hyppyrin kohdalle
@@ -73,12 +76,54 @@ export class Terrain {
     return { p, len: r.len, h: r.h * Math.min(1.7, 1 + k * 0.05) };
   }
   // Laavakuoppa (Tulivuori): {a, b, kick, level}
-  pitK(k) {
-    const r = this.stage.pits;
+  // kind: laava (oletus), 'water' tai 'gap' (kattojen väli). bridge: leveä kuoppa, jonka yli mennään siltaa pitkin.
+  pitSpan(k) { // paikka ja leveys ilman korkeuksia
+    const r = this.stage.pits, bridge = !!r.bridge && hash32(k, this.seed + 78) < r.bridge;
     const a = r.start + k * r.every + r.kick + 20 + hash32(k, this.seed + 77) * (r.every - r.kick - 60);
-    const w = Math.min(r.wMax, r.w0 + a * r.wInc);
-    const level = Math.min(this.base(a), this.base(a + w)) - r.depth * 0.45;
-    return { a, b: a + w, kick: r.kick, kickH: r.kickH, depth: r.depth, level };
+    return { a, bridge, w: bridge ? r.bw0 + hash32(k, this.seed + 79) * (r.bw1 - r.bw0) : Math.min(r.wMax, r.w0 + a * r.wInc) };
+  }
+  pitK(k) {
+    const pc = (this.pitCache ||= new Map());
+    let p = pc.get(k);
+    if (p) return p;
+    const r = this.stage.pits, { a, w, bridge } = this.pitSpan(k), b = a + w;
+    const level = Math.min(this.base(a), this.base(b)) - r.depth * 0.45;
+    p = { type: 'pit', a, b, c: (a + b) / 2, w, kick: r.kick, kickH: bridge ? 0 : r.kickH, depth: r.depth, level, bridge, sag: r.sag || 0, zb: (hash32(k, this.seed + 80) * 2 - 1) * 2.8, hwb: 2.4, ya: this.base(a - 0.8), yb: this.base(b + 0.8) };
+    pc.set(k, p);
+    return p;
+  }
+  // Riippusillan pinta kohdassa x (roikkuu keskeltä)
+  deckY(p, x) { const t = clamp((x - p.a + 0.8) / (p.w + 1.6), 0, 1); return p.ya + (p.yb - p.ya) * t + 0.1 - p.sag * 4 * t * (1 - t); }
+  // Kattojen korkeus: jokainen talo omalla tasollaan, vaihtuu kuilun keskellä
+  roofLevel(x) {
+    const r = this.stage.pits, f = this.stage.roofs, lv = (this.roofLv ||= [0]);
+    let k = Math.floor((x - r.start) / r.every);
+    if (k < 0) return 0;
+    const s = this.pitSpan(k);
+    if (x > s.a + s.w / 2) k++;
+    while (lv.length <= k) {
+      const n = lv.length, prev = lv[n - 1], q = hash32(n, this.seed + 91);
+      lv.push(prev + (prev < -7 ? q * f.up : prev > 7 ? -q * f.down : -f.down + q * (f.up + f.down)));
+    }
+    return lv[k];
+  }
+  // Heikko jää (Järven jää): {a, b} jos x on sellaisen päällä
+  weakAt(x) {
+    const r = this.stage.weak;
+    if (!r || x < r.start) return null;
+    const k = Math.floor((x - r.start) / r.every), a = r.start + k * r.every + hash32(k, this.seed + 95) * (r.every - r.len - r.vary), b = a + r.len + hash32(k, this.seed + 96) * r.vary;
+    return x >= a && x <= b && !this.pitAt(x) ? { a, b, k } : null;
+  }
+  // Sää kohdassa x: { type, k } (k = voimakkuus 0…1) tai null
+  weatherAt(x) {
+    const w = this.stage.weather;
+    if (!w || x < WEATHER_FROM) return null;
+    const n = Math.floor((x - WEATHER_FROM) / WEATHER_SEG), wc = (this.wxCache ||= new Map());
+    let s = wc.get(n);
+    if (s === undefined) { s = n === 0 || hash32(n, this.seed + 301) < 0.6 ? w[Math.floor(hash32(n, this.seed + 302) * w.length)] : null; wc.set(n, s); }
+    if (!s) return null;
+    const u = x - WEATHER_FROM - n * WEATHER_SEG, k = smooth01(Math.min(u, WEATHER_SEG - u) / 70);
+    return k > 0.01 ? { type: s, k } : null;
   }
   pitAt(x) {
     const r = this.stage.pits;
@@ -114,17 +159,19 @@ export class Terrain {
     const r = (n) => hash32(k * 7 + n, this.seed + 4049);
     const c = k * OBST_SEG + 7 + r(1) * (OBST_SEG - 14);
     const grow = Math.min(1.7, 0.55 + c / 2500); // enemmän ja isompia matkan myötä
-    const types = Object.entries(cfg).filter(([t]) => t !== 'bridge' && t !== 'meteor');
+    const types = Object.entries(cfg).filter(([t]) => t !== 'bridge' && t !== 'meteor'), nearWeak = this.stage.weak && (this.weakAt(c - 5) || this.weakAt(c + 5));
     let roll = r(2), pick = null;
     for (const [t, p] of types) { const pp = p * grow; if (roll < pp) { pick = t; break; } roll -= pp; }
     const nearRamp = this.stage.ramps && (this.rampAt(c - 10) || this.rampAt(c) || this.rampAt(c + 10));
     const nearPit = this.stage.pits && (this.pitAt(c - 12) || this.pitAt(c) || this.pitAt(c + 12));
-    if (pick && !nearRamp && !nearPit) {
+    if (pick && !nearRamp && !nearPit && !nearWeak) {
       const big = Math.min(1.5, 0.8 + c / 5000) * (0.85 + r(3) * 0.3);
       switch (pick) {
         case 'rock': o = { type: 'rock', c, w: (1.4 + r(4) * 0.9) * big, h: (0.32 + r(5) * 0.35) * big, v: r(6) }; break;
         case 'ice': o = { type: 'ice', c, w: (1.5 + r(4) * 1.0) * big, h: (0.35 + r(5) * 0.35) * big, v: r(6) }; break;
         case 'log': o = { type: 'log', c, w: 1.0 + r(4) * 0.3, h: 0.42 + r(5) * 0.12, v: r(6) }; break;
+        case 'vent': o = { type: 'vent', c, w: 1.5 + r(4) * 0.8, h: 0.4 + r(5) * 0.25, v: r(6) }; break;
+        case 'jelly': o = { type: 'jelly', c, w: 5 + r(4) * 2.5, h: 0.65 + r(5) * 0.3, v: r(6) }; break;
         case 'stump': o = { type: 'stump', c, w: 0.95, h: 0.5 + r(5) * 0.25 * big, v: r(6) }; break;
         case 'crater': o = { type: 'crater', c, w: (6.5 + r(4) * 3.5) * Math.min(1.3, big), h: 0.9 + r(5) * 0.7, rim: 0.35 + r(7) * 0.25,
           meteor: r(8) < (cfg.meteor || 0), v: r(6) }; break;
@@ -160,8 +207,9 @@ export class Terrain {
     switch (o.type) {
       case 'rock': case 'ice': case 'log':
         return au < 1 ? o.h * Math.pow(1 - u * u, o.type === 'log' ? 0.5 : 0.6) : 0;
-      case 'stump':
+      case 'stump': case 'vent':
         return au < 1 ? o.h * Math.pow(1 - Math.pow(au, 4), 0.5) : 0;
+      case 'jelly': return au < 1 ? o.h * (1 - u * u) : 0;
       case 'crater': // kuoppa + reunavallit
         return (au < 1 ? -o.h * (1 - u * u) : 0) + o.rim * Math.exp(-(((au - 1) / 0.28) ** 2));
       case 'bog': {
@@ -171,6 +219,7 @@ export class Terrain {
     }
     return 0;
   }
+  jellyAt(x) { const o = this.obstAt(x); return o && o.type === 'jelly' && Math.abs(x - o.c) < o.w * 0.42 ? o : null; }
   // Suonsilmän lisävastus (ei sillan kohdalla)
   dragAt(x) {
     if (!this.stage.obst?.bog) return 0;
@@ -199,7 +248,8 @@ export class Terrain {
     if (this.stage.pits) {
       const pit = this.pitAt(x);
       if (pit) {
-        if (x < pit.a) { const t = (x - (pit.a - pit.kick)) / pit.kick; h += pit.kickH * t * t; }
+        if (pit.bridge) { if (x >= pit.a - 0.8) { if (this.is3d) { const e = Math.min(x - pit.a, pit.b - x); if (e > 0) h -= pit.depth * smooth01(e / 1.2); } else h = this.deckY(pit, x); } }
+        else if (x < pit.a) { const t = (x - (pit.a - pit.kick)) / pit.kick; h += pit.kickH * t * t; }
         else { const e = Math.min(x - pit.a, pit.b - x); h -= pit.depth * smooth01(e / 1.2); }
       }
     }
@@ -283,7 +333,9 @@ export class Pickups {
   }
   gen(upTo) {
     while (this.nextFuel < upTo + 60) {
-      const x = this.nextFuel;
+      let x = this.nextFuel;
+      const pit = this.t.pitAt(x) || this.t.pitAt(x + 3);
+      if (pit) x = pit.b + 5; // ei kuoppaan
       this.fuel.push({ x, y: this.t.height(x) + 0.6, taken: false });
       this.fi++;
       this.nextFuel += Math.min(700, 220 + 30 * this.fi) + this.rf() * 40; // väli kasvaa hitaasti 220 m → 700 m
@@ -295,7 +347,8 @@ export class Pickups {
       for (let k = 0; k < n; k++) {
         const x = x0 + k * 1.15;
         if (this.fuel.some(f => Math.abs(f.x - x) < 4)) continue;
-        this.coins.push({ x, y: this.t.height(x) + 1.0, v, taken: false });
+        const pit = this.t.pitAt(x);
+        this.coins.push({ x, y: pit && !pit.bridge && x > pit.a - 1 ? overPit(pit, x) : this.t.height(x) + 1.0, v, taken: false });
       }
       this.nextCoin += n * 1.15 + 50 + this.rc() * 60;
     }
@@ -350,7 +403,7 @@ export class Car {
     this.cab = !!def.roof; this.roofed = false;
     // katolta pyörilleen: riittävä vääntö nostaa auton päänsä yli painovoimasta ja pituudesta riippumatta
     this.rollAcc = this.cab ? ((def.trailers ? 3 : 2.1) * this.m * this.g * Math.max(...def.hull.map(q => Math.abs(q[0])))) / this.I : 0;
-    this.slick = 1; // hetkellinen pito: öljy, sää
+    this.slick = 1; this.grab = 1; this.boing = 0; this.boinged = false; // slick: öljy, grab: öljy × sää, boing: hyytelön pomppu
     this.pull = this.lift = 1; this.calm = 0;
     this.ex = [0, 0, 0]; this.push = [0, 0]; // ex: vaunujen kytkimet, push: ilokaasu
     this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
@@ -410,6 +463,15 @@ export class Car {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
+    const wx = this.T.weatherAt(this.x);
+    this.grab = this.slick * (wx ? 1 - (1 - WEATHER[wx.type].grip) * wx.k : 1);
+    // hyytelömäki pomppauttaa ilmaan, kun auto osuu siihen
+    this.boing = Math.max(0, this.boing - dt); this.boinged = false;
+    if (this.T.stage.obst?.jelly && this.boing <= 0 && this.groundedAny && Math.cos(this.a) > 0.2 && this.T.jellyAt(this.x)) {
+      const J = Math.min(9, 4.5 + Math.abs(this.vx) * 0.2 + Math.max(0, -this.vy) * 0.5);
+      for (const b of [this, ...this.trailers]) { b.vy = Math.max(b.vy, 0) + J; for (const w of b.wh) w.vy = Math.max(w.vy, 0) + J; }
+      this.w *= 0.4; this.boing = 0.7; this.boinged = true;
+    }
     // hyppyristä ja laavakuopan yli on tarkoituskin lentää: siellä jousitus ei paina autoa maahan
     const S = this.T.stage;
     if (this.settle > 0 && ((S.pits && (this.T.pitAt(this.x) || this.T.pitAt(this.x + 4))) || (S.ramps && (this.T.rampAt(this.x) || this.T.rampAt(this.x + 4))))) this.settle = 0;
@@ -542,7 +604,7 @@ export class Car {
         const rcx = -cnx * w.r, rcy = -cny * w.r;
         const vt = (w.vx - w.om * rcy) * tx + (w.vy + w.om * rcx) * ty;
         let Jt = -vt / (1 / w.m + (w.r * w.r) / w.I);
-        const lim = this.mu * this.slick * w.gripF * Jn;
+        const lim = this.mu * this.grab * w.gripF * Jn;
         Jt = clamp(Jt, -lim, lim);
         w.vx += (Jt * tx) / w.m; w.vy += (Jt * ty) / w.m; w.om += (w.r * Jt) / w.I;
         w.slip = Math.abs(vt);
