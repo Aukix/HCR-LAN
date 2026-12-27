@@ -12,6 +12,7 @@ import { View3D } from './view3d.js';
 import { dims } from './models3d.js';
 import { Sound } from './audio.js';
 import { makeQR } from '../shared/qr.js';
+import { CUP_LENGTHS, TEAM_RULES, TEAMS } from '../shared/cup.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
@@ -349,9 +350,11 @@ function renderLobby() {
   $('#lobby-coins').innerHTML = `<i class="coin"></i>${fmt(P.coins)}`;
   $('#players').innerHTML = L.players.map(p => `
     <li><span class="dot" style="background:${p.color}"></span>
-    <b>${esc(p.name)}</b>${p.id === L.hostId ? ' <span title="Isäntä">👑</span>' : ''}${p.id === S.id ? ' <small>(sinä)</small>' : ''}
-    <small class="veh">${p.spectator ? '👀 katsoja' : esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.inRace ? ' · ajaa' : ''}${S.admin ? ` · <i class="coin"></i>${fmt(p.coins || 0)}` : ''}</small>
+    <b>${esc(p.name)}</b>${st.teams && !p.spectator ? ` <button class="tm t${p.team}" data-team="${p.id}" ${p.id === S.id || host ? '' : 'disabled'} title="Vaihda joukkuetta">${TEAMS[p.team]?.name || '–'}</button>` : ''}${p.id === L.hostId ? ' <span title="Isäntä">👑</span>' : ''}${p.id === S.id ? ' <small>(sinä)</small>' : ''}
+    <small class="veh">${p.spectator ? '👀 katsoja' : esc(VEHICLES[p.vehicle]?.name || '')}${p.wins ? ` · 🏆${p.wins}` : ''}${p.cups ? ` · 🏅${p.cups}` : ''}${p.inRace ? ' · ajaa' : ''}${S.admin ? ` · <i class="coin"></i>${fmt(p.coins || 0)}` : ''}</small>
     ${S.admin ? `<span class="adm"><button data-give="${p.id}" title="Anna kolikoita">🪙＋</button><button data-take="${p.id}" title="Vähennä kolikoita">－</button></span>` : ''}</li>`).join('');
+  for (const b of document.querySelectorAll('#players [data-team]')) b.onclick = () => send({ t: 'team', id: Number(b.dataset.team) });
+  $('#btn-shuffle').classList.toggle('hidden', !st.teams || !host || L.phase === 'running');
   if (S.admin) {
     for (const b of document.querySelectorAll('#players [data-give],#players [data-take]')) b.onclick = () => {
       const give = !!b.dataset.give, id = Number(b.dataset.give || b.dataset.take);
@@ -372,8 +375,10 @@ function renderLobby() {
   fillSelect($('#set-mode'), Object.entries(MODES), st.mode);
   fillSelect($('#set-len'), RACE_LENGTHS.map(l => [l, `${l} m`]), st.raceLen);
   fillSelect($('#set-upg'), Object.entries(UPGRADE_RULES), st.upgrades);
-  for (const s of ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg']) $(s).disabled = !host || L.phase === 'running';
-  $('#mode-desc').textContent = MODE_INFO[st.mode] || '';
+  fillSelect($('#set-cup'), Object.entries(CUP_LENGTHS), st.cup || 0);
+  fillSelect($('#set-teams'), Object.entries(TEAM_RULES), st.teams || 0);
+  for (const s of SETS) $(s).disabled = !host || L.phase === 'running';
+  $('#mode-desc').textContent = (st.cup ? `Cup: ${st.cup} kenttää putkeen, ensimmäisenä ${STAGES[st.stage].name}, loput arvotaan. Pisteet sijoituksista. ` : '') + (MODE_INFO[st.mode] || '');
   $('#lbl-len').style.display = st.mode === 'race' ? '' : 'none';
   $('#stage-desc').textContent = STAGES[st.stage].desc + (STAGES[st.stage].coinMul ? ` Kolikot x${STAGES[st.stage].coinMul}.` : '');
   const best = bestOf(P, st);
@@ -384,7 +389,7 @@ function renderLobby() {
   requestAnimationFrame(() => drawPreview($('#my-car'), v, me?.color || '#e53935'));
   colorButtons($('#lobby-colors'), c => { S.wantColor = c; localStorage.setItem('mm_color', c); send({ t: 'color', color: c }); });
   $('#opt-spect').checked = !!me?.spectator;
-  $('#btn-start').textContent = me?.spectator ? '▶ Aloita kierros (katsot)' : '▶ Aloita kierros';
+  $('#btn-start').textContent = me?.spectator ? `▶ Aloita ${st.cup ? 'cup' : 'kierros'} (katsot)` : `▶ Aloita ${st.cup ? 'cup' : 'kierros'}`;
   const running = L.phase === 'running';
   $('#btn-start').style.display = host && !running ? '' : 'none';
   $('#btn-watch').style.display = running && S.lastStart ? '' : 'none';
@@ -394,8 +399,10 @@ function upgSummary(v) {
   const u = S.profile.upg?.[v] || {};
   return UPGRADES.map(x => `${x.name[0]}${u[x.id] || 0}`).join(' ');
 }
-const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, view: $('#set-view').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value });
-for (const s of ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg']) $(s).onchange = sendSettings;
+const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, view: $('#set-view').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value, cup: Number($('#set-cup').value), teams: Number($('#set-teams').value) });
+const SETS = ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg', '#set-cup', '#set-teams'];
+for (const s of SETS) $(s).onchange = sendSettings;
+$('#btn-shuffle').onclick = () => send({ t: 'team', shuffle: true });
 $('#btn-start').onclick = () => { snd.init(); send({ t: 'start' }); };
 $('#btn-watch').onclick = () => { if (S.lastStart) startGame(S.lastStart, true); };
 $('#btn-garage').onclick = () => { S.garageSel = curVeh(); show('garage'); };
@@ -485,20 +492,34 @@ $('#btn-back').onclick = () => show('lobby');
 function showResults(m) {
   const g = S.game;
   if (g?.car && !g.done) { flushCoins(); g.done = true; g.nitroT = 0; document.body.classList.remove('driving'); } // isäntä lopetti kesken: ajo loppuu tähän
-  const race = m.settings.mode === 'race';
-  $('#res-title').textContent = `Tulokset – ${STAGES[m.settings.stage].name}, ${MODES[m.settings.mode]}${race ? ` ${m.settings.raceLen} m` : ''}`;
+  const race = m.settings.mode === 'race', cup = m.cup, pts = !!(cup || m.teams);
+  $('#res-title').textContent = `${cup ? `🏅 Cup ${cup.i}/${cup.n}` : 'Tulokset'} – ${STAGES[m.settings.stage].name}, ${MODES[m.settings.mode]}${race ? ` ${m.settings.raceLen} m` : ''}`;
   const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: 'maalissa', quit: 'luovutti', last: 'viimeinen ajossa', kesken: 'kesken' };
-  $('#res-table').innerHTML = `<tr><th>#</th><th>Pelaaja</th><th>Ajoneuvo</th><th>${race ? 'Aika' : 'Matka'}</th><th></th><th>Kolikot</th></tr>` +
+  $('#res-table').innerHTML = `<tr><th>#</th><th>Pelaaja</th><th>Ajoneuvo</th><th>${race ? 'Aika' : 'Matka'}</th><th></th>${pts ? '<th>Pisteet</th>' : ''}<th>Kolikot</th></tr>` +
     m.results.map((r, i) => `<tr class="${r.id === S.id ? 'me' : ''}"><td>${['🥇', '🥈', '🥉'][i] || i + 1}</td>
-      <td><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</td><td>${esc(VEHICLES[r.vehicle]?.name || '')}</td>
-      <td><b>${race && r.time != null ? r.time.toFixed(2) + ' s' : fmt(r.dist) + ' m'}</b></td><td><small>${why[r.reason] || ''}</small></td>
-      <td><i class="coin"></i>${fmt(r.coins)}${r.bonus ? ` <small>+${r.bonus} sijoitusbonus</small>` : ''}</td></tr>`).join('');
+      <td><span class="dot" style="background:${r.color}"></span><span ${m.teams ? `style="color:${TEAMS[r.team]?.col}"` : ''}>${esc(r.name)}</span></td><td>${esc(VEHICLES[r.vehicle]?.name || '')}</td>
+      <td><b>${race && r.time != null ? r.time.toFixed(2) + ' s' : fmt(r.dist) + ' m'}</b></td><td><small>${why[r.reason] || ''}</small></td>${pts ? `<td><b>${r.pts}</b></td>` : ''}
+      <td><i class="coin"></i>${fmt(r.coins)}${r.bonus ? ` <small>+${r.bonus} bonus</small>` : ''}</td></tr>`).join('');
   $('#res-award').classList.add('hidden');
+  const tb = $('#res-team');
+  tb.classList.toggle('hidden', !m.teams);
+  if (m.teams) tb.innerHTML = TEAMS.map((t, i) => `<span class="${m.teams.win === i ? 'won' : ''}" style="background:${t.bg}">${m.teams.win === i ? '🏆 ' : ''}${t.name} <b>${m.teams.score[i]}</b></span>`).join('') + (cup ? `<small>Cupissa yhteensä ${cup.team[0]}–${cup.team[1]}</small>` : m.teams.win < 0 ? '<small>Tasapeli!</small>' : '');
+  // cupin kokonaistilanne ja lopuksi palkintokoroke
+  const box = $('#res-cup'), pod = $('#res-podium');
+  box.classList.toggle('hidden', !cup); pod.classList.toggle('hidden', !cup?.over);
+  if (cup) box.innerHTML = `<h3>${cup.over ? 'Cupin lopputulos' : `Cupin tilanne · seuraavaksi ${esc(STAGES[cup.next].name)}`}</h3><table>${cup.table.map((r, i) => `<tr class="${r.id === S.id ? 'me' : ''}"><td>${i + 1}.</td><td><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</td><td><small>+${r.got}</small></td><td><b>${r.pts} p</b></td><td>${r.reward ? `<i class="coin"></i>+${fmt(r.reward)}` : ''}</td></tr>`).join('')}</table>`;
+  if (cup?.over) {
+    pod.innerHTML = [1, 0, 2].map(i => cup.table[i] ? `<div class="p${i + 1}"><b>${['🥇', '🥈', '🥉'][i]}</b><span>${esc(cup.table[i].name)}</span><i style="background:${cup.table[i].color}">${cup.table[i].pts}</i></div>` : '').join('');
+    snd.flip(5);
+  }
   show('results');
   renderResultsButtons();
 }
 function renderResultsButtons() {
   const host = isHost();
+  const cup = S.lobby?.cup;
+  $('#btn-again').textContent = !cup ? '↻ Aja uudestaan' : cup.over ? '↻ Uusi cup' : `▶ Seuraava: ${STAGES[cup.next]?.name} (${cup.i + 1}/${cup.n})`;
+  $('#btn-tolobby').textContent = cup && !cup.over ? 'Lopeta cup' : 'Aulaan';
   $('#btn-again').style.display = host ? '' : 'none';
   $('#btn-tolobby').style.display = host ? '' : 'none';
   $('#btn-garage2').style.display = '';
@@ -800,7 +821,8 @@ function startGame(m, spectate) {
   R.cam.s = R.baseScale(S.game.stage);
   R.particles = [];
   show('game');
-  if (!spectate) toast('Valmiina…', '#fff', 1);
+  if (!spectate) toast(m.cup ? `🏅 Cup ${m.cup.i}/${m.cup.n}: ${S.game.stage.name}` : 'Valmiina…', m.cup ? '#ffd54f' : '#fff', m.cup ? 2.4 : 1);
+  if (!spectate && me && st.teams && TEAMS[me.team]) toast(`Ajat joukkueessa ${TEAMS[me.team].name}`, TEAMS[me.team].col, 2.4);
   updateNitroBtn();
 }
 
@@ -1146,7 +1168,7 @@ function ghostStates() {
       s.vy = (B.y - A.y) * f; s.va = (B.a - A.a) * f;
       if (Math.abs(B.x - A.x) < 8) advance(g.T, s, Math.min(0.3, (now - (P.t + (Q.t - P.t) * t)) / 1000 + 0.035), carBox(p.vehicle, VEHICLES[p.vehicle], dims(p.vehicle)).rest);
     }
-    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, state: s });
+    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, tag: TEAMS[p.team]?.col, state: s });
   }
   return out;
 }
@@ -1222,14 +1244,14 @@ function hud(g, ghosts) {
     txt('👀 Katsomassa', W / 2, pad + 16 * sc, 20, '#fff', 'center');
   }
   // sijoitukset
-  const rows = ghosts.map(gh => ({ name: gh.name, col: gh.col, d: gh.state.d, done: gh.state.done }));
+  const rows = ghosts.map(gh => ({ name: gh.name, col: gh.col, tag: gh.tag, d: gh.state.d, done: gh.state.done }));
   if (g.car) rows.push({ name: 'Sinä', col: g.col, d: g.maxX, done: g.done, me: true });
   rows.sort((a, b) => (g.settings.mode === 'distance' ? a.done - b.done : 0) || b.d - a.d); // ajossa olevat ensin, kuten tuloksissa
   if (rows.length > 1 || !g.car) {
     let y = pad + 56 * sc;
     rows.slice(0, 8).forEach((r, i) => {
       ctx.fillStyle = r.col; ctx.beginPath(); ctx.arc(W - pad - 150 * sc, y, 6 * sc, 0, TAU); ctx.fill();
-      txt(`${i + 1}. ${r.name}`, W - pad - 140 * sc, y, 14, r.me ? '#ffd54f' : r.done ? '#aaa' : '#fff');
+      txt(`${i + 1}. ${r.name}`, W - pad - 140 * sc, y, 14, r.me ? '#ffd54f' : r.done ? '#aaa' : r.tag || '#fff');
       txt(`${fmt(r.d)} m`, W - pad, y, 14, r.done ? '#aaa' : '#fff', 'right');
       y += 20 * sc;
     });
@@ -1307,7 +1329,7 @@ function nameTags(g, ghosts) {
     if (!p || p[2] > 160 || gh.name === g.watchName && !g.car) continue;
     let n = NAMES.get(gh.id);
     if (!n) { n = { el: document.createElement('div') }; n.el.className = 'tag'; $('#names').appendChild(n.el); NAMES.set(gh.id, n); }
-    if (n.name !== gh.name) { n.el.textContent = n.name = gh.name; }
+    if (n.name !== gh.name) { n.el.textContent = n.name = gh.name; n.el.style.color = gh.tag || ''; }
     const op = Math.round((s.done ? 0.5 : g.car && s.x < g.car.x + 1 ? 0.45 : 1) * Math.min(1, (170 - p[2]) / 40) * 20) / 20;
     n.el.style.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0) translate(-50%,-50%) scale(${Math.max(0.6, Math.min(1.1, 17 / p[2])).toFixed(2)})`;
     if (n.op !== op) n.el.style.opacity = n.op = op;

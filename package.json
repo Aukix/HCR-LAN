@@ -1,6 +1,6 @@
 {
   "name": "makimestari-lan",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "description": "Mäkimestari LAN – mäkiajopeli kotiverkkoon",

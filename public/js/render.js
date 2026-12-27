@@ -520,7 +520,7 @@ export class Renderer {
     for (const g of world.ghosts) {
       if (!g.state) continue;
       drawVehicle(ctx, g.vid, g.col, g.state, 0.55);
-      labels.push([g.state.x, g.state.y + 2.2, g.name, '#fff', 0.42, true]);
+      labels.push([g.state.x, g.state.y + 2.2, g.name, g.tag || '#fff', 0.42, true]);
     }
     if (world.me) drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1);
     this.drawParticles(dt);

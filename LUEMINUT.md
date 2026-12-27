@@ -90,6 +90,10 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   mukaan. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle. Kolmannen epäonnistumisen jälkeen este ohitetaan.
+- **🏅 Cup-kisa** (3, 5 tai 7 osakilpailua): ensimmäinen ajetaan valitulla kentällä, loput arvotaan. Sijoituksista saa pisteitä
+  10–8–6–5–4–3–2–1, ja lopuksi kolme parasta saavat 1 500 / 800 / 400 kolikkoa. Autoa voi virittää osakilpailujen välissä.
+- **🤝 Joukkuekisa**: Punaiset vastaan Siniset. Joukkueen tulos on jäsenten pisteiden summa, ja erikokoiset joukkueet
+  tasataan. Joukkuetta vaihdetaan aulassa nimen vierestä, ja isäntä voi arpoa joukkueet. Toimii myös cupissa.
 - **Viritä autoa**: jokainen taso tuntuu, ja ensimmäiset eniten. *Moottori*: nopeus ja vääntö. *Jousitus*: auto ei pompi
   hypyn jälkeen. *Renkaat*: pito, eikä muta hidasta. *Tankki*: bensa riittää. Autotalli näyttää, mitä seuraava taso antaa. Alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
   vaativat päivityksiä.

@@ -213,3 +213,13 @@ body.m3d.st-tilt .pedal.brake { right: auto !important; left: max(14px, env(safe
 body.m3d.st-tilt .pedal { width: min(20vw, 180px); }
 .urow small.now { color: #cfd8dc; margin-top: 2px; } .urow small.next { color: #7CFC00; }
 .hint.warn { color: #ffb300; font-weight: 700; }
+
+/* joukkueet ja cup */
+button.tm { padding: 1px 8px; font-size: 11px; border-radius: 8px; min-height: 0; } button.tm.t0 { background: #c62828; } button.tm.t1 { background: #1565c0; } button.tm:disabled { opacity: .9; }
+.teambar { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; } .teambar span { padding: 6px 16px; border-radius: 10px; font-weight: 800; opacity: .75; } .teambar span b { font-size: 1.3em; margin-left: 6px; }
+.teambar span.won { opacity: 1; box-shadow: 0 0 14px rgba(255,213,79,.8); } .teambar small { width: 100%; text-align: center; color: #cfd8dc; }
+.podium { display: flex; align-items: flex-end; justify-content: center; gap: 8px; } .podium div { display: flex; flex-direction: column; align-items: center; width: 26%; max-width: 150px; }
+.podium span { font-weight: 800; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .podium b { font-size: 26px; line-height: 1.1; }
+.podium i { width: 100%; border-radius: 8px 8px 0 0; font-style: normal; font-weight: 900; font-size: 20px; text-align: center; color: #fff; text-shadow: 0 1px 3px #000; } .podium .p1 i { padding: 22px 0; } .podium .p2 i { padding: 13px 0; } .podium .p3 i { padding: 6px 0; }
+#res-cup h3 { margin: 6px 0 2px; } #btn-shuffle { align-self: flex-start; }
+#s-results .panel > * { flex-shrink: 0; } #s-results .panel > .row { position: sticky; bottom: -12px; padding: 8px 0; background: rgba(18, 28, 40, 0.96); z-index: 1; }

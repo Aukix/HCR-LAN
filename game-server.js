@@ -11,6 +11,7 @@ import {
   VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES, START_COINS, WIN_MIN,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
+import { CUP_LENGTHS, CUP_REWARDS, TEAMS, TEAM_BONUS, TEAM_RULES, drawStages, givePoints, teamScores, cupOrder } from './public/shared/cup.js';
 import { getCert } from './cert.js';
 import { autoUpdate } from './update.js';
 
@@ -187,7 +188,8 @@ let nextId = 1;
 const room = {
   phase: 'lobby', // lobby | running | results
   hostId: null,
-  settings: { stage: 'niitty', view: '3d', mode: 'distance', raceLen: 1000, upgrades: 'own' },
+  settings: { stage: 'niitty', view: '3d', mode: 'distance', raceLen: 1000, upgrades: 'own', cup: 0, teams: 0 },
+  cup: null, // käynnissä oleva cup: { n, i, base, stages, tab: Map(profiili → rivi), team, over }
   seed: 1, round: 0, startedAt: 0, results: null, parts: [],
 };
 
@@ -225,8 +227,10 @@ function lobbyState() {
     t: 'lobby', phase: room.phase, hostId: room.hostId, settings: room.settings, round: room.round,
     players: [...players.values()].filter(p => p.name).map(p => ({
       id: p.id, name: p.name, color: p.color, vehicle: vehOf(p), wins: p.profile.wins || 0, spectator: !!p.spectator, coins: p.profile.coins, inRace: room.parts.includes(p.id) && !p.done,
+      team: p.team ?? null, cups: p.profile.cups || 0,
     })),
     results: room.phase === 'results' ? room.results : null,
+    cup: cupView(),
     addresses: lanAddresses(),
     ver: version(),
   };
@@ -252,7 +256,30 @@ function upgradesFor(p) {
   return { ...(p.profile.upg[v] || {}) };
 }
 
+// ---------- cup ja joukkueet ----------
+function cupView() {
+  const c = room.cup;
+  if (!c) return null;
+  return { i: c.i, n: c.n, over: c.over, next: c.over ? null : c.stages[c.i], stages: c.stages, table: cupOrder(c.tab.values()), team: c.team };
+}
+function endCup(text) {
+  if (!room.cup) return;
+  if (text && !room.cup.over) feed(text);
+  room.settings.stage = room.cup.base; // aulaan jää isännän valitsema kenttä
+  room.cup = null;
+}
+// Joukkueettomat pienempään joukkueeseen
+function balanceTeams(shuffle = false) {
+  const all = [...players.values()].filter(p => p.name && !p.spectator);
+  if (shuffle) { for (const p of all) p.team = null; all.sort(() => Math.random() - 0.5); }
+  for (const p of all) if (p.team !== 0 && p.team !== 1) { const n = [0, 1].map(t => all.filter(q => q.team === t).length); p.team = n[0] <= n[1] ? 0 : 1; }
+}
 function startRound() {
+  const s = room.settings;
+  if (room.cup?.over || !s.cup) endCup();
+  if (s.cup && !room.cup) room.cup = { n: s.cup, i: 0, base: s.stage, stages: drawStages(s.stage, Object.keys(STAGES), s.cup), tab: new Map(), team: [0, 0], over: false };
+  if (room.cup) s.stage = room.cup.stages[room.cup.i];
+  if (s.teams) balanceTeams();
   room.round++;
   room.seed = (Math.random() * 2 ** 31) >>> 0;
   room.phase = 'running';
@@ -263,12 +290,12 @@ function startRound() {
   const parts = [];
   for (const id of room.parts) {
     const p = players.get(id);
-    Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null, stAt: 0, raceVeh: vehOf(p) });
+    Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null, stAt: 0, raceVeh: vehOf(p), raceTeam: s.teams ? p.team : null });
     const r = room.settings.upgrades;
     const gear = r === 'none' ? [] : r === 'max' ? ACCESSORIES.filter(a => a.kind === 'gear').map(a => a.id) : [...p.profile.gear];
-    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none' });
+    parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none', team: p.raceTeam });
   }
-  broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round });
+  broadcast({ t: 'start', seed: room.seed, settings: room.settings, countdown: 3, parts, round: room.round, cup: room.cup && { i: room.cup.i + 1, n: room.cup.n } });
   broadcast(lobbyState());
 }
 
@@ -314,7 +341,7 @@ function checkRoundEnd(force = false) {
   const race = room.settings.mode === 'race';
   const list = active.map(p => ({
     id: p.id, name: p.name, color: p.color, vehicle: p.raceVeh || vehOf(p), // millä ajettiin, ei mikä on nyt valittuna
-    dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0,
+    dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0, team: p.raceTeam,
   }));
   // Pisin matka: voittaja on viimeisenä ajossa ollut (isännän lopettaessa ajossa olevista pisimmällä oleva), muut matkan mukaan
   const alive = race || room.started < 2 ? [] : active.filter(p => p.survivor === room.round || !p.done).sort((a, b) => (b.survivor === room.round) - (a.survivor === room.round) || b.dist - a.dist);
@@ -353,13 +380,48 @@ function checkRoundEnd(force = false) {
       sendProfile(w);
     }
   }
+  givePoints(list);
+  const teams = room.settings.teams ? teamScores(list) : null;
+  if (teams) {
+    if (teams.win >= 0) for (const r of list) if (r.team === teams.win && ok(r)) { const p = players.get(r.id); if (p) { p.profile.coins += TEAM_BONUS; r.bonus += TEAM_BONUS; sendProfile(p); } }
+    feed(teams.win < 0 ? `Joukkuekisa päättyi tasan ${teams.score[0]}–${teams.score[1]}` : `${TEAMS[teams.win].name} voittivat joukkuekisan ${Math.max(...teams.score)}–${Math.min(...teams.score)}!`);
+  }
+  if (room.cup) cupRound(list, teams);
   saveProfiles();
   room.results = list;
   room.phase = 'results'; room.endedAt = Date.now();
   room.parts = [];
-  broadcast({ t: 'results', results: list, settings: room.settings });
+  broadcast({ t: 'results', results: list, settings: room.settings, teams, cup: cupView() });
   for (const p of players.values()) if (p.award) { p.ws.send({ t: 'award', ...p.award, total: p.profile.wins }); p.award = null; }
   broadcast(lobbyState());
+}
+
+// Osakilpailun pisteet cup-taulukkoon; viimeisen jälkeen palkinnot
+function cupRound(list, teams) {
+  const c = room.cup;
+  list.forEach((r, i) => {
+    const pr = players.get(r.id)?.profile;
+    if (!pr) return;
+    let e = c.tab.get(pr);
+    if (!e) c.tab.set(pr, (e = { pts: 0, wins: 0 }));
+    Object.assign(e, { id: r.id, name: r.name, color: r.color, team: r.team, got: r.pts, lastPos: i });
+    e.pts += r.pts; if (i === 0 && r.pts) e.wins++;
+  });
+  for (const [, e] of c.tab) if (!list.some(r => r.id === e.id)) e.got = 0;
+  if (teams) teams.score.forEach((s, i) => { c.team[i] += s; });
+  c.i++;
+  if (c.i < c.n) return;
+  c.over = true;
+  const tab = cupOrder(c.tab.values());
+  if (tab.length >= 2) tab.slice(0, 3).forEach((e, i) => {
+    if (!e.pts) return;
+    e.reward = CUP_REWARDS[i];
+    const pr = [...c.tab].find(([, v]) => v === e)[0];
+    pr.coins += e.reward;
+    if (i === 0) pr.cups = (pr.cups || 0) + 1;
+    for (const p of players.values()) if (p.profile === pr) sendProfile(p);
+  });
+  feed(`🏅 ${tab[0].name} voitti cupin ${tab[0].pts} pisteellä!`);
 }
 
 function onConnect(ws, local = false) {
@@ -379,6 +441,7 @@ function onConnect(ws, local = false) {
     if (room.phase === 'running' && room.parts.includes(p.id) && !p.done) { saveBest(p); saveProfiles(); } // ajettu matka jää talteen
     room.parts = room.parts.filter(id => id !== p.id);
     if (room.phase === 'running' && room.parts.length === 0) { room.phase = 'lobby'; }
+    if (![...players.values()].some(q => q.name)) endCup(); // kaikki lähtivät
     feed(`${p.name} poistui pelistä`);
     checkLast(); checkRoundEnd();
     broadcast(lobbyState());
@@ -412,10 +475,11 @@ function onConnect(ws, local = false) {
       saveProfiles();
       console.log(`+ ${name} liittyi`);
       ws.send({ t: 'welcome', id: p.id, profile: p.profile, admin: isAdmin(p), local: p.local });
+      if (room.settings.teams) balanceTeams();
       if (room.phase === 'running') {
         ws.send({
           t: 'spectate', seed: room.seed, settings: room.settings,
-          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q) })),
+          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q), team: q.raceTeam })),
         });
       }
       if (p.profile.startGift === 'uusi') { p.profile.startGift = true; ws.send({ t: 'feed', text: `🎁 Aloitusraha: +${START_COINS} kolikkoa!` }); }
@@ -516,6 +580,9 @@ function onConnect(ws, local = false) {
       }
       case 'settings':
         if (!isHost || room.phase === 'running') break;
+        endCup('Cup keskeytettiin');
+        if (own(CUP_LENGTHS, m.cup)) room.settings.cup = Number(m.cup);
+        if (own(TEAM_RULES, m.teams)) { room.settings.teams = Number(m.teams); if (room.settings.teams) balanceTeams(); }
         if (own(STAGES, m.stage)) room.settings.stage = m.stage;
         if (own(MODES, m.mode)) room.settings.mode = m.mode;
         if (own(VIEWS, m.view)) room.settings.view = m.view;
@@ -528,12 +595,23 @@ function onConnect(ws, local = false) {
         if (![...players.values()].some(q => q.name && !q.spectator)) { ws.send({ t: 'feed', text: 'Kukaan ei aja – vähintään yhden pitää olla ajajana' }); break; }
         startRound();
         break;
+      case 'team': { // joukkueen vaihto: oma tai (isäntä) kenen tahansa; arpominen vain isännältä
+        if (!room.settings.teams) break;
+        if (m.shuffle) { if (isHost) balanceTeams(true); } else {
+          const q = players.get(Number(m.id ?? p.id));
+          if (!q?.name || (q !== p && !isHost)) break;
+          q.team = q.team === 0 ? 1 : 0;
+        }
+        broadcast(lobbyState());
+        break;
+      }
       case 'spectator':
         p.spectator = !!m.on;
+        if (room.settings.teams) balanceTeams();
         broadcast(lobbyState());
         break;
       case 'tolobby':
-        if (isHost && room.phase === 'results') { room.phase = 'lobby'; broadcast(lobbyState()); }
+        if (isHost && room.phase === 'results') { endCup('Cup keskeytettiin'); room.phase = 'lobby'; broadcast(lobbyState()); }
         break;
       case 'end':
         if (isHost && room.phase === 'running') checkRoundEnd(true);
@@ -584,9 +662,11 @@ try {
   fs.rmSync(ROOM_FILE);
   if (own(STAGES, s.stage)) r.stage = s.stage; if (own(VIEWS, s.view)) r.view = s.view; if (own(MODES, s.mode)) r.mode = s.mode;
   if (RACE_LENGTHS.includes(s.raceLen)) r.raceLen = s.raceLen; if (own(UPGRADE_RULES, s.upgrades)) r.upgrades = s.upgrades;
+  if (own(CUP_LENGTHS, s.cup)) r.cup = Number(s.cup); if (own(TEAM_RULES, s.teams)) r.teams = Number(s.teams);
 } catch {}
 autoUpdate({
-  idle: () => room.phase !== 'running' && Date.now() - (room.endedAt || 0) > 12000, // tulokset ehtii katsoa
+  // tulokset ehtii katsoa, eikä päivitys katkaise cupia (paitsi jos se on unohtunut kesken)
+  idle: () => room.phase !== 'running' && Date.now() - (room.endedAt || 0) > (room.cup && !room.cup.over ? 15 * 60e3 : 12000),
   say: feed,
   applied: restart => {
     feed('🔄 Peli päivittyi uuteen versioon');
