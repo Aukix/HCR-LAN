@@ -90,6 +90,10 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   mukaan. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle. Kolmannen epäonnistumisen jälkeen este ohitetaan.
+- **🎁 Esineet radalla** (isäntä valitsee aulassa, oletuksena pois): aja ?-laatikkoon ja käytä esine pyöreästä napista
+  (tietokoneella E). 🚀 turbo, 🛡️ kilpi (suojaa kaikelta 10 s), 🛢️ öljyläikkä taakse, ❄️ lumipallo edellä ajavaan,
+  💰 kolikkopussi ja ⛽ kanisteri. Perässä ajava saa todennäköisemmin turbon tai lumipallon, johtaja kilven tai öljyä.
+  Joukkuekisassa omat eivät osu omiin.
 - **🏅 Cup-kisa** (3, 5 tai 7 osakilpailua): ensimmäinen ajetaan valitulla kentällä, loput arvotaan. Sijoituksista saa pisteitä
   10–8–6–5–4–3–2–1, ja lopuksi kolme parasta saavat 1 500 / 800 / 400 kolikkoa. Autoa voi virittää osakilpailujen välissä.
 - **🤝 Joukkuekisa**: Punaiset vastaan Siniset. Joukkueen tulos on jäsenten pisteiden summa, ja erikokoiset joukkueet
@@ -154,6 +158,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
   - `js/chunk3d.js` – 3D-radan maasto ja maisema (kenttien 3D-värit: taulukko `S3`), `js/chunkworker.js` rakentaa sen taustasäikeessä
   - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
   - `js/gl3.js` – pieni WebGL-moottori
+  - `js/itemplay.js`, `js/items.js`, `shared/items.js` – esineet radalla; `shared/cup.js` – cup ja joukkueet
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka
 
 ## Ylläpito: kolikoiden antaminen

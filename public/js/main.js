@@ -13,6 +13,8 @@ import { dims } from './models3d.js';
 import { Sound } from './audio.js';
 import { makeQR } from '../shared/qr.js';
 import { CUP_LENGTHS, TEAM_RULES, TEAMS } from '../shared/cup.js';
+import { BOX_RULES } from '../shared/items.js';
+import { itemPlay } from './itemplay.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
@@ -227,7 +229,7 @@ function onMsg(m) {
         const p = S.parts.get(id);
         if (!p) continue;
         // sama tila uudelleen: joko viesti ehti kahteen lähetykseen (ohitetaan) tai laite on hiljaa (auto pysähtyy)
-        if (b.raw && b.raw[0] === s[0] && b.raw[1] === s[1] && b.raw[2] === s[2]) {
+        if (b.raw && b.raw.length === s.length && b.raw[s.length - 1] === s[s.length - 1] && b.raw[0] === s[0] && b.raw[1] === s[1] && b.raw[2] === s[2]) {
           if (b.still || now - b.changed < 300) continue;
           b.still = true;
           b.push({ t: now, s: { ...unpack(p.vehicle, s), vx: 0, vz: 0 } });
@@ -237,6 +239,7 @@ function onMsg(m) {
       break;
     }
     case 'bump': gotBump(m); break;
+    case 'item': case 'oilgone': IT.message(S.game, m, S.parts); break;
     case 'out': finishRun('quit'); break; // peli oli taustalla liian kauan
     case 'last': // muut ovat ulkona: palvelin päättää kierroksen
       if (S.game?.car && !S.game.done) { toast('🏆 Jäit viimeisenä ajoon – voitit!', '#ffd54f', 1.8, true); S.game.lastT = 1.8; }
@@ -375,6 +378,7 @@ function renderLobby() {
   fillSelect($('#set-mode'), Object.entries(MODES), st.mode);
   fillSelect($('#set-len'), RACE_LENGTHS.map(l => [l, `${l} m`]), st.raceLen);
   fillSelect($('#set-upg'), Object.entries(UPGRADE_RULES), st.upgrades);
+  fillSelect($('#set-boxes'), Object.entries(BOX_RULES), st.boxes || 0);
   fillSelect($('#set-cup'), Object.entries(CUP_LENGTHS), st.cup || 0);
   fillSelect($('#set-teams'), Object.entries(TEAM_RULES), st.teams || 0);
   for (const s of SETS) $(s).disabled = !host || L.phase === 'running';
@@ -399,8 +403,8 @@ function upgSummary(v) {
   const u = S.profile.upg?.[v] || {};
   return UPGRADES.map(x => `${x.name[0]}${u[x.id] || 0}`).join(' ');
 }
-const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, view: $('#set-view').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value, cup: Number($('#set-cup').value), teams: Number($('#set-teams').value) });
-const SETS = ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg', '#set-cup', '#set-teams'];
+const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, view: $('#set-view').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value, cup: Number($('#set-cup').value), teams: Number($('#set-teams').value), boxes: Number($('#set-boxes').value) });
+const SETS = ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg', '#set-boxes', '#set-cup', '#set-teams'];
 for (const s of SETS) $(s).onchange = sendSettings;
 $('#btn-shuffle').onclick = () => send({ t: 'team', shuffle: true });
 $('#btn-start').onclick = () => { snd.init(); send({ t: 'start' }); };
@@ -577,6 +581,7 @@ addEventListener('keydown', e => {
     if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
   }
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
+  if (e.code === 'KeyE' && S.screen === 'game' && !e.repeat) IT.use(S.game, S.gh || []);
   if ((e.code === 'KeyN' || e.code === 'Space') && S.screen === 'game') { fireNitro(); e.preventDefault(); }
   if (e.code === 'KeyM') { const on = !(OPT.sfx || OPT.music); OPT.sfx = OPT.music = on; applyOpts(); }
   syncInput();
@@ -810,6 +815,9 @@ function startGame(m, spectate) {
     gear: me?.gear || [], itemsOk: !!me?.items, nitroT: 0, reviveX: null,
     best: bestOf(S.profile, st),
   };
+  S.game.team = me?.team ?? null;
+  IT.start(S.game, !!st.boxes);
+  requestAnimationFrame(placeItem);
   V3.particles = [];
   if (S.game.v3) V3.prepare(m.parts.map(p => ({ vid: p.vehicle, col: p.color })));
   R.setMax(isTouch ? (S.game.v3 ? 1.5 : 1.6) : 2); // puhelimen 3x-näytöllä täysi tarkkuus vain hidastaisi
@@ -854,10 +862,20 @@ function sendState() {
   if (!g || !g.car) return;
   const s = g.car.pack();
   s.push(Math.round(g.maxX), g.done ? 1 : g.safeT > 0 ? 2 : 0);
-  if (g.t3) for (const v of [g.car.z, g.car.psi, g.car.roll, g.car.vx, g.car.vz]) s.push(Math.round(v * 1000) / 1000);
+  for (const v of [g.car.z || 0, g.car.psi || 0, g.car.roll || 0, g.car.vx, g.car.vz || 0]) s.push(Math.round(v * 1000) / 1000);
+  s.push(IT.flags(g));
   send({ t: 'st', s, d: g.maxX, r: g.round });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
+// ---------- esineet radalla ----------
+const IT = itemPlay({ me: () => S.id, send, toast, snd, vib, fx, addCoins, btn: $('#btn-item') });
+$('#btn-item').addEventListener('pointerdown', e => { e.preventDefault(); IT.use(S.game, S.gh || []); });
+// Esinenappi jarrupolkimen yläpuolelle (tietokoneella vasempaan alakulmaan)
+function placeItem() {
+  const b = $('#btn-item'), r = $('#pedal-brake').getBoundingClientRect();
+  b.style.left = r.width ? `${(r.left + r.right) / 2 - 32}px` : ''; b.style.bottom = r.width ? `${innerHeight - r.top + 14}px` : '';
+}
+addEventListener('resize', () => requestAnimationFrame(placeItem));
 
 // ---------- lisävarusteiden käyttö ----------
 const haveItem = id => !!S.game?.itemsOk && (S.profile?.items?.[id] || 0) > 0;
@@ -916,7 +934,9 @@ function collide(g, ghosts, dt) {
     if (gh.state.done || Math.abs(gh.state.x - g.car.x) > 20) continue;
     let mem = g.pairs.get(gh.id);
     if (!mem) g.pairs.set(gh.id, (mem = {}));
-    const h = contact(g.car, g.box, gh.state, carBox(gh.vid, VEHICLES[gh.vid], dims(gh.vid)), mem, dt), r = v => Math.round(v * 100) / 100;
+    // kilpi: auto on törmäyksissä kuin moninkertaisesti painavampi
+    const heavy = (b, on) => (on ? { ...b, m: b.m * 8 } : b);
+    const h = contact(g.car, heavy(g.box, g.it.shield > 0), gh.state, heavy(carBox(gh.vid, VEHICLES[gh.vid], dims(gh.vid)), gh.state.fl & 1), mem, dt), r = v => Math.round(v * 100) / 100;
     if (!h) continue;
     send({ t: 'bump', to: gh.id, vx: r(h.vx), vz: r(h.vz), psi: r(h.psi) });
     bumpFx(g, h.v, h.x, h.z, g.car.vx);
@@ -924,7 +944,7 @@ function collide(g, ghosts, dt) {
 }
 function gotBump(m) { // toinen osui minuun: sama isku, ellei oma laite jo huomannut sitä
   const g = S.game;
-  if (!g?.t3 || !g.car || g.done || g.respawnT > 0 || g.safeT > 0) return;
+  if (!g?.t3 || !g.car || g.done || g.respawnT > 0 || g.safeT > 0 || g.it.shield > 0) return;
   let mem = g.pairs.get(m.from);
   if (!mem) g.pairs.set(m.from, (mem = {}));
   if (mem.cool > 0) return;
@@ -954,15 +974,16 @@ function updateGame(dt, ghosts = []) {
   const wasCrashed = car.crashed, wasAir = !car.groundedAny, vyBefore = car.vy;
   const air = canDrive ? (input.gas ? 1 : input.brake ? -1 : 0) : 0;
   // ilokaasu: työntövoima auton suuntaan
-  if (g.nitroT > 0 && canDrive) {
-    g.nitroT -= dt;
+  const slow = IT.update(g, dt, ghosts, canDrive), nitro = g.nitroT > 0;
+  if ((nitro || g.it.turbo > 0) && canDrive) {
+    if (nitro) g.nitroT -= dt;
     const F = car.trailers.reduce((s, t) => s + t.m, car.m) * NITRO_ACC, c = Math.cos(car.a), s = Math.sin(car.a);
     car.push[0] = c * F; car.push[1] = s * F;
     const bx = car.x - c * 1.6, by = car.y - s * 1.6 + 0.1;
     for (let i = 0; i < 3; i++) fx(bx, by, -c * (6 + Math.random() * 4) + (Math.random() - 0.5) * 2, -s * 6 + (Math.random() - 0.5) * 2, ['#4fc3f7', '#e1f5fe', '#ffab40'][i], 0.16, 0.35);
-    if (g.nitroT <= 0) updateNitroBtn();
+    if (nitro && g.nitroT <= 0) updateNitroBtn();
   } else { if (g.nitroT > 0 && !canDrive) g.nitroT = 0; car.push[0] = car.push[1] = 0; }
-  car.step(dt, gas, brake, air);
+  car.step(dt, gas * slow, brake, air);
   if (g.t3) {
     stepLateral(car, dt, canDrive ? input.steer : 0, Number(OPT.assist));
     g.safeT = Math.max(0, (g.safeT || 0) - dt);
@@ -1146,7 +1167,7 @@ function unpack(vid, s) {
     for (let i = 0; i < td.wheels.length; i++, k += 3) t.wheels.push({ x: s[k], y: s[k + 1], rot: s[k + 2] });
     return t;
   });
-  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1, safe: s[k + 1] === 2, z: s[k + 2] || 0, psi: s[k + 3] || 0, roll: s[k + 4] || 0, vx: s[k + 5] || 0, vz: s[k + 6] || 0 };
+  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1, safe: s[k + 1] === 2, z: s[k + 2] || 0, psi: s[k + 3] || 0, roll: s[k + 4] || 0, vx: s[k + 5] || 0, vz: s[k + 6] || 0, fl: s[k + 7] || 0 };
 }
 const lerpBody = (A, B, t) => ({
   x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, a: A.a + (B.a - A.a) * t,
@@ -1162,13 +1183,13 @@ function ghostStates() {
     let i = Math.max(0, b.length - 2);
     while (i > 0 && b[i].t > rt) i--;
     const P = b[i], Q = b[i + 1] || P, A = P.s, B = Q.s, span = Math.max(1, Q.t - P.t), t = Math.max(0, Math.min(1, (rt - P.t) / span)), mix = q => A[q] + (B[q] - A[q]) * t;
-    const s = { ...lerpBody(A, B, t), d: B.d, done: B.done, safe: B.safe, z: mix('z'), psi: mix('psi'), roll: mix('roll'), vx: mix('vx'), vz: mix('vz'), trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
+    const s = { ...lerpBody(A, B, t), d: B.d, done: B.done, safe: B.safe, fl: B.fl, z: mix('z'), psi: mix('psi'), roll: mix('roll'), vx: mix('vx'), vz: mix('vz'), trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
     if (g?.t3 && !s.done) { // 3D: näytä auto siinä missä se on nyt, ei siinä missä se oli viesti lähtiessään
       const f = Q === P ? 0 : 1000 / span;
       s.vy = (B.y - A.y) * f; s.va = (B.a - A.a) * f;
       if (Math.abs(B.x - A.x) < 8) advance(g.T, s, Math.min(0.3, (now - (P.t + (Q.t - P.t) * t)) / 1000 + 0.035), carBox(p.vehicle, VEHICLES[p.vehicle], dims(p.vehicle)).rest);
     }
-    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, tag: TEAMS[p.team]?.col, state: s });
+    out.push({ id, vid: p.vehicle, col: p.color, name: p.name, team: p.team, tag: TEAMS[p.team]?.col, state: s });
   }
   return out;
 }
@@ -1306,7 +1327,7 @@ function hud(g, ghosts) {
     txt(`👀 Katsot: ${g.watchName}`, W / 2, H - pad - 34 * sc, 16, '#fff', 'center');
     txt(isTouch ? 'Napauta ruutua vaihtaaksesi pelaajaa' : 'Klikkaa tai ← → vaihtaaksesi pelaajaa', W / 2, H - pad - 14 * sc, 12, '#ccc', 'center');
   }
-  if (OPT.hints && !isTouch && g.car && g.time < 8) txt(g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
+  if (OPT.hints && !isTouch && g.car && g.time < 8) txt((g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko') + (g.it.on ? '   E esine' : ''), W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
 }
 
 // Pieni kuva omasta autosta maastoprofiiliin (piirretään kerran, sen jälkeen vain käännetään)
@@ -1398,7 +1419,7 @@ function step(now) {
   last = now;
   const g = S.game;
   if (g && (S.screen === 'game' || S.screen === 'results')) {
-    const ghosts = ghostStates();
+    const ghosts = (S.gh = ghostStates());
     // hitaallakin laitteella aika kulkee oikein: pitkä kehys lasketaan useassa osassa
     for (let n = Math.max(1, Math.ceil(dt / 0.034)), i = 0; i < n && S.game === g; i++) updateGame(dt / n, ghosts);
     if (S.game !== g) return;
@@ -1421,10 +1442,13 @@ function step(now) {
     if (!g.v3) updateCamera(dt, target, g.stage);
     const world = {
       T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
-      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0 },
+      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
         speed: car.speed, steer: car.st || 0, crashed: car.crashed || g.done } : null,
-      ghosts,
+      ghosts, items: g.it.on ? { boxes: g.it.boxes.list, oils: g.it.oils, balls: IT.balls(g, ghosts) } : null,
     };
+    const fr = g.it.frost > 0 ? '1' : '0';
+    if (S.frost !== fr) $('#frost').style.opacity = S.frost = fr;
+    if (!car && g.it.on) { IT.update(g, dt, ghosts, false); g.it.boxes.gen((ghosts.find(gh => gh.name === g.watchName)?.state.x || 0) + 260); }
     if (g.v3) {
       if (!car) { // katsoja seuraa valittua pelaajaa
         world.follow = ghosts.find(gh => gh.name === g.watchName) || null;

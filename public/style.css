@@ -223,3 +223,12 @@ button.tm { padding: 1px 8px; font-size: 11px; border-radius: 8px; min-height: 0
 .podium i { width: 100%; border-radius: 8px 8px 0 0; font-style: normal; font-weight: 900; font-size: 20px; text-align: center; color: #fff; text-shadow: 0 1px 3px #000; } .podium .p1 i { padding: 22px 0; } .podium .p2 i { padding: 13px 0; } .podium .p3 i { padding: 6px 0; }
 #res-cup h3 { margin: 6px 0 2px; } #btn-shuffle { align-self: flex-start; }
 #s-results .panel > * { flex-shrink: 0; } #s-results .panel > .row { position: sticky; bottom: -12px; padding: 8px 0; background: rgba(18, 28, 40, 0.96); z-index: 1; }
+
+/* esineet radalla */
+#btn-item { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 20px; width: 64px; height: 64px; border-radius: 50%; padding: 0; font-size: 32px; line-height: 1; pointer-events: auto; touch-action: none; color: #fff;
+  background: rgba(60,40,110,.45); border: 3px dashed rgba(255,255,255,.45); }
+#btn-item.empty { opacity: .55; } #btn-item.rolling { border-style: solid; background: rgba(94,53,177,.8); }
+#btn-item.full { background: radial-gradient(#9575cd, #4527a0); border: 3px solid #ffeb3b; box-shadow: 0 0 16px rgba(255,235,59,.75); }
+#btn-item:active { transform: scale(.92); }
+#frost { position: absolute; inset: 0; opacity: 0; transition: opacity .25s; pointer-events: none; background: radial-gradient(ellipse at center, rgba(255,255,255,0) 35%, rgba(225,245,254,.92) 100%); }
+body:not(.driving) #btn-item { display: none; }

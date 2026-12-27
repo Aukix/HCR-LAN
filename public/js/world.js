@@ -350,6 +350,7 @@ export class Car {
     this.cab = !!def.roof; this.roofed = false;
     // katolta pyörilleen: riittävä vääntö nostaa auton päänsä yli painovoimasta ja pituudesta riippumatta
     this.rollAcc = this.cab ? ((def.trailers ? 3 : 2.1) * this.m * this.g * Math.max(...def.hull.map(q => Math.abs(q[0])))) / this.I : 0;
+    this.slick = 1; // hetkellinen pito: öljy, sää
     this.pull = this.lift = 1; this.calm = 0;
     this.ex = [0, 0, 0]; this.push = [0, 0]; // ex: vaunujen kytkimet, push: ilokaasu
     this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
@@ -541,7 +542,7 @@ export class Car {
         const rcx = -cnx * w.r, rcy = -cny * w.r;
         const vt = (w.vx - w.om * rcy) * tx + (w.vy + w.om * rcx) * ty;
         let Jt = -vt / (1 / w.m + (w.r * w.r) / w.I);
-        const lim = this.mu * w.gripF * Jn;
+        const lim = this.mu * this.slick * w.gripF * Jn;
         Jt = clamp(Jt, -lim, lim);
         w.vx += (Jt * tx) / w.m; w.vy += (Jt * ty) / w.m; w.om += (w.r * Jt) / w.I;
         w.slip = Math.abs(vt);

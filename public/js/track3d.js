@@ -229,7 +229,7 @@ export function stepLateral(car, dt, steer, assist) {
     let acc = 0;
     if (car.crashed) { car.vz *= 1 - 2 * h; }
     else if (!air) {
-      const grip = Math.max(3.2, car.mu * car.g * Math.max(0.4, Math.cos(car.a)));
+      const grip = Math.max(car.slick < 0.5 ? 1.2 : 3.2, car.mu * car.slick * car.g * Math.max(0.4, Math.cos(car.a)));
       const rmax = Math.min((sp * 0.55) / car.wb, (1.25 * grip) / Math.max(sp, 3));
       let r = car.st * rmax * (v < 0 ? -1 : 1);
       r += assist * k * v - assist * 2.6 * car.psi * (1 - Math.min(1, Math.abs(car.st) * 1.5)) * Math.min(1, sp / 4);

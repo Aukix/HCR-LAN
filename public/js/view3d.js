@@ -1,6 +1,6 @@
 // 3D-näkymä: seurantakamera (tai ohjaamo), rata paloina, ajoneuvot, esineet, valot ja hiukkaset.
 import { Engine, Geo, rgb, tint, mix, chain, mul, T4, S4, yaw, pitch, roll, perspective, EMIT } from './gl3.js';
-import { dims, vehicleGeo, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo } from './models3d.js';
+import { dims, vehicleGeo, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo, itemBoxGeo, oilGeo } from './models3d.js';
 import { ChunkBuilder, S3, CH } from './chunk3d.js';
 import { hash32, smooth01, clamp } from './world.js';
 import { VEHICLES } from '../shared/data.js';
@@ -39,7 +39,9 @@ export class View3D {
     }
     this.mShadow = E.mesh(g);
     this.mCoin = {}; for (const v of [5, 10, 20, 40]) this.mCoin[v] = E.mesh(coinGeo(v));
-    this.mFuel = E.mesh(fuelGeo());
+    this.mFuel = E.mesh(fuelGeo()); this.mBox = E.mesh(itemBoxGeo()); this.mOil = E.mesh(oilGeo());
+    const sn = new Geo(); sn.sph(0, 0, 0, 0.5, '#ffffff', { seg: 8, jit: 0.12, seed: 2 }); this.mBall = E.mesh(sn);
+    const bu = new Geo(); bu.sph(0, 0, 0, 1, '#8fe3ff', { seg: 14, mt: EMIT }); this.mBubble = E.mesh(bu);
     const b = new Geo(), c = rgb('#ff5a4a');
     for (const [x, z] of [[0.45, 0], [0, 0.45], [0.32, 0.32], [0.32, -0.32]]) for (const [p, q, r] of [[0, 0, 1], [0, 1, 1]]) {
       const V = [[-x, 0, -z, 0.42], [x, 0, z, 0.42], [x, 9, z, 0], [-x, 9, -z, 0]];
@@ -372,6 +374,12 @@ export class View3D {
       for (const c of world.P.coins) if (!c.taken && c.x > a && c.x < b) E.draw(this.mCoin[c.v], mul(at(c.x, c.y, c.z), yaw(spin + c.x * 0.7)));
       for (const f of world.P.fuel) if (!f.taken && f.x > a && f.x < b + 40) E.draw(this.mFuel, mul(at(f.x, f.y + 0.1 + Math.sin(world.time * 3 + f.x) * 0.1, f.z), yaw(th(f.x) + world.time * 1.4)));
     }
+    const it = world.items;
+    if (it) {
+      for (const q of it.boxes) if (!q.taken && q.x > a && q.x < b) E.draw(this.mBox, chain(at(q.x, q.y + Math.sin(world.time * 2.5 + q.x) * 0.12, q.z), yaw(th(q.x) + world.time * 1.3), S4(1.15)));
+      for (const q of it.oils) if (q.x > a - 6 && q.x < b) E.draw(this.mOil, chain(at(q.x, q.y + 0.07, q.z), yaw(th(q.x)), pitch(Math.atan((this.T.h0(q.x + 1) - this.T.h0(q.x - 1)) / 2))));
+      for (const q of it.balls) E.draw(this.mBall, at(q.x, q.y, q.z));
+    }
     if (this.T.stage.obst?.meteor) for (const [cx0, hit] of world.craterHits || []) { if (cx0 < a || cx0 > b) continue; const o = this.T.obstsIn(cx0, cx0).find(q => q.c === cx0); if (o) E.draw(world.time - hit < 4 ? this.mHot : this.mMeteor, at(cx0, this.T.heightAt(cx0, o.z) + 0.4, o.z)); }
     for (const m of world.meteors || []) { const t = Math.min(1, m.t / m.T); E.draw(this.mHot, mul(at(lerp(m.sx, m.tx, t), lerp(m.sy, m.ty, t), m.tz || 0), S4(1.3))); }
     // maa
@@ -398,6 +406,10 @@ export class View3D {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     if (world.P) for (const f of world.P.fuel) if (!f.taken && f.x > a && f.x < cx + this.view) { gl.uniform1f(u.uAlpha, 0.8 + 0.2 * Math.sin(world.time * 4)); E.draw(this.mBeam, at(f.x, f.y - 0.6, f.z)); }
     if (fade.length) { gl.depthMask(true); gl.uniform1f(u.uAlpha, 0.35); for (const g of fade) this.drawCar(g); gl.depthMask(false); }
+    for (const g of [world.me, ...world.ghosts]) if (g?.state && g.state.fl & 1 && !(this.inCar && g === me)) { // kilpi
+      const s = g.state, d = VEHICLES[g.vid], h = 1.25 + d.h * 0.35;
+      gl.uniform1f(u.uAlpha, 0.2 + 0.07 * Math.sin(world.time * 7)); E.draw(this.mBubble, chain(at(s.x, s.y + 0.25, s.z), yaw(th(s.x) + s.psi), S4(d.w * 0.5 + 0.75, h, dims(g.vid).hw + 0.55)));
+    }
     this.drawParts(dt);
     gl.disable(gl.BLEND); gl.depthMask(true);
     if (this.inCar) { // oma auto ohjaamosta: aina maaston päällä

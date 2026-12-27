@@ -452,6 +452,18 @@ export class Renderer {
     for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) rect(ctx, L + 0.1 + i * 0.4, y + 4.9 + j * 0.4, 0.4, 0.4, (i + j) % 2 ? '#111' : '#fff');
   }
 
+  trackItems(it, x0, x1, time) {
+    const ctx = this.ctx;
+    for (const o of it.oils) if (o.x > x0 - 2 && o.x < x1 + 2) { ctx.beginPath(); ctx.ellipse(o.x, o.y + 0.05, 1.3, 0.16, 0, 0, 7); ctx.fillStyle = '#101014'; ctx.fill(); ctx.beginPath(); ctx.ellipse(o.x - 0.2, o.y + 0.08, 0.6, 0.06, 0, 0, 7); ctx.fillStyle = '#5b4a8a'; ctx.fill(); }
+    for (const b of it.boxes) if (!b.taken && b.x > x0 - 1 && b.x < x1 + 1) {
+      ctx.save(); ctx.translate(b.x, b.y + Math.sin(time * 2.5 + b.x) * 0.1); ctx.rotate(Math.sin(time * 2 + b.x) * 0.15);
+      rect(ctx, -0.5, -0.5, 1, 1, '#7e57c2', '#ffca28', 0.12);
+      ctx.scale(1, -1); ctx.fillStyle = '#ffeb3b'; ctx.font = 'bold 0.8px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', 0, 0.04);
+      ctx.restore();
+    }
+    for (const b of it.balls) circle(ctx, b.x, b.y, 0.42, '#ffffff', '#b3e5fc', 0.08);
+  }
+  shield(g, time) { if (g.state.fl & 1) circle(this.ctx, g.state.x, g.state.y + 0.25, (VEHICLES[g.vid]?.w || 3) * 0.5 + 0.75, `rgba(143,227,255,${0.22 + 0.07 * Math.sin(time * 7)})`, '#8fe3ff', 0.06); }
   pickups(P, x0, x1, time) {
     const ctx = this.ctx;
     for (const f of P.fuel) {
@@ -517,12 +529,13 @@ export class Renderer {
     this.signs(T, x0, x1, labels);
     if (world.mode === 'race' && world.raceLen < x1 + 10) this.finish(T, world.raceLen);
     if (P) this.pickups(P, x0, x1, world.time);
+    if (world.items) this.trackItems(world.items, x0, x1, world.time);
     for (const g of world.ghosts) {
       if (!g.state) continue;
-      drawVehicle(ctx, g.vid, g.col, g.state, 0.55);
+      drawVehicle(ctx, g.vid, g.col, g.state, 0.55); this.shield(g, world.time);
       labels.push([g.state.x, g.state.y + 2.2, g.name, g.tag || '#fff', 0.42, true]);
     }
-    if (world.me) drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1);
+    if (world.me) { drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1); this.shield(world.me, world.time); }
     this.drawParticles(dt);
     if (stage.night) this.night(world, stage.night);
     this.labels(labels);

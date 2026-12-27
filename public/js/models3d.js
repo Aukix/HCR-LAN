@@ -385,6 +385,26 @@ export function fuelGeo() {
   return g;
 }
 
+export function itemBoxGeo() {
+  const g = new Geo(), e = 0.5, f = 0.07;
+  g.box(-e + f, e - f, -e + f, e - f, -e + f, e - f, '#7e57c2');
+  for (const a of [-1, 1]) for (const b of [-1, 1]) for (const [x, y, z] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) { // reunalistat
+    const c = i => (i ? e : f), p = x ? [0, a, b] : y ? [a, 0, b] : [a, b, 0], q = p.map(v => v * (e - f));
+    g.box(q[0] - c(x), q[0] + c(x), q[1] - c(y), q[1] + c(y), q[2] - c(z), q[2] + c(z), '#ffca28', EMIT);
+  }
+  for (let i = 0; i < 4; i++) { g.at(0, 0, 0, (i * Math.PI) / 2); g.text('?', -e + f - 0.02, 0, 0, 0.6, '#ffeb3b', EMIT); }
+  g.m = null;
+  return g;
+}
+export function oilGeo() {
+  const g = new Geo();
+  for (const [r, c, y] of [[1.35, '#101014', 0], [0.95, '#2a2140', 0.012], [0.55, '#1d4650', 0.024]]) for (let i = 0; i < 14; i++) {
+    const R = k => r * (0.86 + 0.2 * Math.sin(k * 2.4 + r * 5)), a = (i / 14) * TAU, b = ((i + 1) / 14) * TAU;
+    g.tri([0, y, 0], [Math.cos(a) * R(i), y, Math.sin(a) * R(i)], [Math.cos(b) * R((i + 1) % 14), y, Math.sin(b) * R((i + 1) % 14)], c);
+  }
+  return g;
+}
+
 // ---------- maisema ----------
 // Piirtää koristeen kohdalleen (g.at asetettu juureen). r1, r2 ∈ [0,1): satunnaisuus.
 export function decoGeo(g, type, r1, r2, C, k) {

@@ -11,6 +11,7 @@ import {
   VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES, START_COINS, WIN_MIN,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
+import { BOX_RULES } from './public/shared/items.js';
 import { CUP_LENGTHS, CUP_REWARDS, TEAMS, TEAM_BONUS, TEAM_RULES, drawStages, givePoints, teamScores, cupOrder } from './public/shared/cup.js';
 import { getCert } from './cert.js';
 import { autoUpdate } from './update.js';
@@ -188,7 +189,8 @@ let nextId = 1;
 const room = {
   phase: 'lobby', // lobby | running | results
   hostId: null,
-  settings: { stage: 'niitty', view: '3d', mode: 'distance', raceLen: 1000, upgrades: 'own', cup: 0, teams: 0 },
+  settings: { stage: 'niitty', view: '3d', mode: 'distance', raceLen: 1000, upgrades: 'own', cup: 0, teams: 0, boxes: 0 },
+  oils: new Map(), itemId: 0, // esineet radalla: öljyläiköt { from, name }
   cup: null, // käynnissä oleva cup: { n, i, base, stages, tab: Map(profiili → rivi), team, over }
   seed: 1, round: 0, startedAt: 0, results: null, parts: [],
 };
@@ -280,7 +282,7 @@ function startRound() {
   if (s.cup && !room.cup) room.cup = { n: s.cup, i: 0, base: s.stage, stages: drawStages(s.stage, Object.keys(STAGES), s.cup), tab: new Map(), team: [0, 0], over: false };
   if (room.cup) s.stage = room.cup.stages[room.cup.i];
   if (s.teams) balanceTeams();
-  room.round++;
+  room.round++; room.oils.clear();
   room.seed = (Math.random() * 2 ** 31) >>> 0;
   room.phase = 'running';
   room.startedAt = Date.now() + 3000;
@@ -583,6 +585,7 @@ function onConnect(ws, local = false) {
         endCup('Cup keskeytettiin');
         if (own(CUP_LENGTHS, m.cup)) room.settings.cup = Number(m.cup);
         if (own(TEAM_RULES, m.teams)) { room.settings.teams = Number(m.teams); if (room.settings.teams) balanceTeams(); }
+        if (own(BOX_RULES, m.boxes)) room.settings.boxes = Number(m.boxes);
         if (own(STAGES, m.stage)) room.settings.stage = m.stage;
         if (own(MODES, m.mode)) room.settings.mode = m.mode;
         if (own(VIEWS, m.view)) room.settings.view = m.view;
@@ -637,6 +640,29 @@ function onConnect(ws, local = false) {
         q.ws.send({ t: 'bump', from: p.id, vx: lim(m.vx, 14), vz: lim(m.vz, 14), psi: lim(m.psi, 0.6) });
         break;
       }
+      case 'item': { // esineen käyttö, joka vaikuttaa muihin
+        const now = Date.now();
+        if (room.phase !== 'running' || !room.settings.boxes || !thisRound(m) || !room.parts.includes(p.id) || p.done || !p.state || now - (p.itemAt || 0) < 500) break;
+        if (m.k === 'oil' && Number.isFinite(m.x) && Number.isFinite(m.z) && Math.abs(m.x - p.state[0]) < 30) {
+          const id = ++room.itemId;
+          p.itemAt = now; room.oils.set(id, { from: p.id, name: p.name });
+          broadcast({ t: 'item', k: 'oil', id, from: p.id, x: m.x, z: Math.max(-9, Math.min(9, m.z)) });
+        } else if (m.k === 'snow') {
+          const q = players.get(Number(m.to));
+          if (!q || q === p || q.done || !room.parts.includes(q.id) || (room.settings.teams && q.raceTeam === p.raceTeam)) break;
+          p.itemAt = now;
+          broadcast({ t: 'item', k: 'snow', from: p.id, to: q.id });
+        }
+        break;
+      }
+      case 'oilhit': {
+        const o = room.oils.get(Number(m.id));
+        if (!o || !thisRound(m)) break;
+        room.oils.delete(Number(m.id));
+        broadcast({ t: 'oilgone', id: Number(m.id) });
+        if (o.from !== p.id) feed(`🛢️ ${p.name} osui öljyyn, jonka ${o.name} jätti!`);
+        break;
+      }
       case 'ev':
         if (typeof m.text === 'string') feed(`${p.name}: ${m.text.slice(0, 60)}`);
         break;
@@ -663,6 +689,7 @@ try {
   if (own(STAGES, s.stage)) r.stage = s.stage; if (own(VIEWS, s.view)) r.view = s.view; if (own(MODES, s.mode)) r.mode = s.mode;
   if (RACE_LENGTHS.includes(s.raceLen)) r.raceLen = s.raceLen; if (own(UPGRADE_RULES, s.upgrades)) r.upgrades = s.upgrades;
   if (own(CUP_LENGTHS, s.cup)) r.cup = Number(s.cup); if (own(TEAM_RULES, s.teams)) r.teams = Number(s.teams);
+  if (own(BOX_RULES, s.boxes)) r.boxes = Number(s.boxes);
 } catch {}
 autoUpdate({
   // tulokset ehtii katsoa, eikä päivitys katkaise cupia (paitsi jos se on unohtunut kesken)
