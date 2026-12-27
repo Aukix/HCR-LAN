@@ -1,0 +1,250 @@
+// 3D-rata: sama pituussuuntainen fysiikka kuin 2D-pelissä (world.js), mutta tiellä on leveys, mutkat ja reunat.
+// Koordinaatit: x = matka tien keskilinjaa pitkin, y = korkeus, z = sivusuunta (oikea +).
+import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG } from './world.js';
+
+const DS = 1; // keskilinjan laskentaväli (m)
+
+export class Terrain3 extends Terrain {
+  constructor(stageId, seed) {
+    super(stageId, seed);
+    const st = this.stage;
+    this.is3d = true;
+    this.lz = 0; this.tw = 0.75;                 // näytteenottokaista: auton z ja puolikas raideväli
+    this.road = st.coaster ? 5 : 5.5;            // ajoradan puolileveys
+    this.wall = st.coaster ? 5.7 : st.ceiling ? 7.4 : 9; // reunavalli – tästä ei pääse ulos
+    // huono pito tai kevyt painovoima → loivemmat mutkat
+    this.curveL = clamp(9.81 / (st.grip * st.gravity), 1, 2.4) * (st.road ? 1.5 : st.coaster ? 1.25 : 1);
+    this.px = [0]; this.pz = [0]; this.pth = [this.theta(this.x0)];
+    this.pc = new Map();
+  }
+  // ---------- mutkat ----------
+  // Suunta pysyy rajoissa (n. ±1 rad), joten rata ei koskaan risteä itsensä kanssa.
+  theta(s) {
+    const L = this.curveL;
+    return smooth01((s - 20) / 70) * (0.7 * noise(s / (140 * L), (this.seed + 9001) | 0) + 0.38 * noise(s / (58 * L), (this.seed + 9002) | 0));
+  }
+  grow(i) {
+    const { px, pz, pth } = this;
+    while (px.length <= i) {
+      const n = px.length, t = this.theta(this.x0 + n * DS), m = (t + pth[n - 1]) / 2;
+      px.push(px[n - 1] + Math.cos(m) * DS); pz.push(pz[n - 1] + Math.sin(m) * DS); pth.push(t);
+    }
+  }
+  // Keskilinjan sijainti ja suunta: {x, z, th}
+  pose(s, out = {}) {
+    const f = Math.max(0, (s - this.x0) / DS), i = Math.floor(f), t = f - i;
+    this.grow(i + 1);
+    out.x = this.px[i] + (this.px[i + 1] - this.px[i]) * t;
+    out.z = this.pz[i] + (this.pz[i + 1] - this.pz[i]) * t;
+    out.th = this.pth[i] + (this.pth[i + 1] - this.pth[i]) * t;
+    return out;
+  }
+  curv(s) { return (this.theta(s + 1) - this.theta(s - 1)) / 2; } // kaarevuus 1/m, oikealle +
+
+  // ---------- maanpinta ----------
+  raw(x) { return this.raw0(x); } // esteet lisätään erikseen kaistan mukaan
+  hBase(i) { return super.hi(i); }
+  hi(i) {
+    const h = super.hi(i);
+    return this.stage.obst ? h + this.obsLane(this.x0 + (i < 0 ? 0 : i) * this.dx) : h;
+  }
+  h0(x) { // ilman esteitä
+    const f = (x - this.x0) / this.dx, i = Math.floor(f), t = f - i;
+    const a = super.hi(i), b = super.hi(i + 1);
+    return a + (b - a) * t;
+  }
+  heightAt(x, z) { return this.h0(x) + this.obsAt(x, z); }
+  ci(i) { const z = this.lz; this.lz = 1e6; const c = super.ci(i); this.lz = z; return c; }
+
+  // ---------- esteet kaistoittain ----------
+  // Sama este kuin 2D-kentässä, mutta sillä on paikka ja leveys tiellä; kiviä voi olla useita rinnakkain.
+  parts(k) {
+    if (this.pc.has(k)) return this.pc.get(k);
+    const o = this.obstK(k), out = [], R = this.road;
+    if (o) {
+      const r = n => hash32(k * 13 + n, this.seed + 7717);
+      const wrap = (z, m) => { const L = 2 * (R - m); return ((((z + R - m) % L) + L) % L) - (R - m); };
+      const z0 = (r(1) * 2 - 1);
+      switch (o.type) {
+        case 'rock': case 'ice': case 'stump': {
+          const n = 1 + (r(2) < 0.55 ? 1 : 0) + (r(3) < Math.min(0.6, o.c / 4000) ? 1 : 0);
+          for (let i = 0; i < n; i++) {
+            const sc = i ? 0.75 + r(10 + i) * 0.4 : 1, w = o.w * sc;
+            out.push({ ...o, c: o.c + (i ? (r(20 + i) - 0.5) * 5 : 0), w, h: o.h * sc, hw: o.type === 'stump' ? w / 2 : w * (0.5 + r(30 + i) * 0.2),
+              z: wrap(z0 * (R - 0.8) + i * (3.4 + r(40 + i) * 1.6), 0.8), v: (o.v + i * 0.37) % 1 });
+          }
+          break;
+        }
+        case 'log': { // puunrunko: joskus koko tien poikki, yleensä jää väistötilaa
+          const full = r(2) < 0.22, hw = full ? this.wall : 2.2 + r(3) * 1.6;
+          out.push({ ...o, hw, z: full ? 0 : (z0 < 0 ? -1 : 1) * (R + 0.6 - hw) });
+          break;
+        }
+        case 'crater': out.push({ ...o, hw: o.w * 0.5, z: z0 * (R - 2) }); break;
+        case 'bog': out.push({ ...o, hw: this.wall + 40, z: 0, zb: z0 * (R - 2.6), hwb: 2.1 }); break;
+      }
+    }
+    this.pc.set(k, out);
+    return out;
+  }
+  obstsIn(x0, x1) {
+    const out = [];
+    for (let k = Math.floor(x0 / OBST_SEG) - 1; k <= Math.floor(x1 / OBST_SEG) + 1; k++) out.push(...this.parts(k));
+    return out;
+  }
+  each(x, fn) {
+    const f = x / OBST_SEG, k = Math.floor(f), t = f - k;
+    for (const o of this.parts(k)) fn(o);
+    if (t < 0.36) for (const o of this.parts(k - 1)) fn(o);
+    else if (t > 0.64) for (const o of this.parts(k + 1)) fn(o);
+  }
+  // Yhden esteen korkeusvaikutus kohdassa (x, z)
+  partH(o, x, z) {
+    const u = (x - o.c) / (o.w / 2), q = (z - o.z) / o.hw;
+    switch (o.type) {
+      case 'rock': case 'ice': { const p = u * u + q * q; return p < 1 ? o.h * Math.pow(1 - p, 0.6) : 0; }
+      case 'stump': { const p = u * u + q * q; return p < 1 ? o.h * Math.sqrt(1 - p * p) : 0; }
+      case 'log': return Math.abs(q) < 1 && Math.abs(u) < 1 ? o.h * Math.sqrt(1 - u * u) : 0;
+      case 'crater': {
+        const p = Math.hypot(u, q);
+        if (p > 1.7) return 0;
+        return (p < 1 ? -o.h * (1 - p * p) : 0) + o.rim * Math.exp(-(((p - 1) / 0.28) ** 2));
+      }
+      case 'bog': {
+        if (x < o.a - 0.6 || x > o.b + 0.6) return 0;
+        if (o.bridge && Math.abs(z - o.zb) < o.hwb) {
+          const ya = this.h0(o.a - 0.6), yb = this.h0(o.b + 0.6), t = (x - (o.a - 0.6)) / (o.w + 1.2);
+          return Math.max(0, ya + (yb - ya) * t + 0.12 - this.h0(x));
+        }
+        const e = Math.min(x - o.a, o.b - x);
+        return e > 0 ? -o.h * smooth01(e / 1.4) : 0;
+      }
+    }
+    return 0;
+  }
+  obsAt(x, z) {
+    if (!this.stage.obst) return 0;
+    let s = 0;
+    this.each(x, o => { s += this.partH(o, x, z); });
+    return s;
+  }
+  // Akselin korkeus: vasemman ja oikean pyörän keskiarvo; pyörien väliin jäävä este nostaa pohjasta
+  obsLane(x) {
+    let any = false;
+    this.each(x, () => { any = true; });
+    if (!any) return 0;
+    const c = this.obsAt(x, this.lz);
+    if (this.tw < 0.3) return c;
+    const m = (this.obsAt(x, this.lz - this.tw) + this.obsAt(x, this.lz + this.tw)) / 2;
+    return c > 0 ? Math.max(m, c * 0.7) : m;
+  }
+  dragAt(x) {
+    let d = Math.abs(this.lz) > this.road + 0.2 && !this.stage.coaster ? 0.8 : 0; // piennar hidastaa
+    if (this.stage.obst?.bog) this.each(x, o => {
+      if (o.type === 'bog' && x > o.a + 0.4 && x < o.b - 0.4 && !(o.bridge && Math.abs(this.lz - o.zb) < o.hwb)) d += BOG_DRAG;
+    });
+    return d;
+  }
+  safeX(x) {
+    for (let n = 0; n < 12; n++) {
+      const o = this.obstsIn(x - 8, x + 12).find(p => x > p.c - p.w / 2 - 6 && x < p.c + p.w / 2 + 3);
+      const y = o ? o.c - o.w / 2 - 6.5 : x;
+      const pit = this.pitAt(y) || this.pitAt(y + 6), rp = this.rampAt(y) || this.rampAt(y + 4);
+      const nx = pit ? pit.a - pit.kick - 6 : rp ? rp.p - 5 : y;
+      if (nx === x) break;
+      x = nx;
+    }
+    return Math.max(0, x);
+  }
+}
+
+// Kolikot ja kanisterit saavat kaistan; paikat pituussuunnassa ovat samat kuin 2D-kentässä.
+export class Pickups3 extends Pickups {
+  gen(upTo) {
+    const c0 = this.coins.length, f0 = this.fuel.length, T = this.t;
+    super.gen(upTo);
+    for (let i = f0; i < this.fuel.length; i++) {
+      const f = this.fuel[i];
+      let z = (hash32(Math.round(f.x * 10), T.seed + 71) * 2 - 1) * 2.6;
+      for (const o of T.obstsIn(f.x - 4, f.x + 4)) if (o.type !== 'bog' && Math.abs(o.c - f.x) < o.w / 2 + 2 && Math.abs(o.z - z) < o.hw + 1.2) z = clamp(o.z > 0 ? o.z - o.hw - 1.8 : o.z + o.hw + 1.8, -4, 4);
+      f.z = z; f.y = T.heightAt(f.x, z) + 0.75;
+    }
+    for (let i = c0; i < this.coins.length; i++) {
+      const c = this.coins[i], p = this.coins[i - 1];
+      if (!p || c.x - p.x0 > 40 || c.x - p.x > 6) {
+        const r = n => hash32(Math.round(c.x * 10) + n, T.seed + 72);
+        c.x0 = c.x; c.lane = (r(1) * 2 - 1) * (T.road - 1.9); c.amp = (r(2) * 2 - 1) * 1.8;
+      } else { c.x0 = p.x0; c.lane = p.lane; c.amp = p.amp; }
+      c.z = clamp(c.lane + c.amp * Math.sin((c.x - c.x0) * 0.42), -T.road + 0.7, T.road - 0.7);
+      c.y = T.heightAt(c.x, c.z) + 0.95;
+    }
+  }
+}
+
+// ---------------- sivuttaisliike ----------------
+// dims: { hw: puolileveys, tw: puolikas raideväli, bike: kallistuuko mutkaan }
+export function initLateral(car, dims, z = 0) {
+  const ax = car.def.wheels.map(w => w.ax);
+  car.hw = dims.hw; car.tw = dims.tw; car.bike = !!dims.bike;
+  car.wb = Math.max(1.2, Math.max(...ax) - Math.min(...ax));
+  resetLateral(car, z);
+}
+export function resetLateral(car, z = 0) {
+  car.z = z; car.vz = 0; car.psi = 0; car.roll = 0; car.st = 0; car.latA = 0; car.skid = 0; car.wallHit = 0;
+}
+function scaleSpeed(car, f) {
+  for (const b of [car, ...car.trailers]) { b.vx *= f; for (const w of b.wh) { w.vx *= f; w.om *= f; } }
+}
+// steer: -1 (vasen) … 1 (oikea). assist 0…1: kuinka paljon ohjausapu seuraa tietä puolestasi.
+export function stepLateral(car, dt, steer, assist) {
+  const T = car.T, n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n, W = T.wall - car.hw;
+  car.wallHit = 0;
+  let skid = 0;
+  for (let i = 0; i < n; i++) {
+    const v = car.vx, sp = Math.abs(v), k = T.curv(car.x), air = (car.airTime || 0) > 0.06;
+    const rate = steer * car.st >= 0 && Math.abs(steer) > Math.abs(car.st) ? 4.5 : 8;
+    car.st += clamp(steer - car.st, -rate * h, rate * h);
+    let acc = 0;
+    if (car.crashed) { car.vz *= 1 - 2 * h; }
+    else if (!air) {
+      const grip = Math.max(3.2, car.mu * car.g * Math.max(0.4, Math.cos(car.a)));
+      const rmax = Math.min((sp * 0.55) / car.wb, (1.25 * grip) / Math.max(sp, 3));
+      let r = car.st * rmax * (v < 0 ? -1 : 1);
+      r += assist * k * v - assist * 2.6 * car.psi * (1 - Math.min(1, Math.abs(car.st) * 1.5)) * Math.min(1, sp / 4);
+      r = clamp(r, -1.35 * rmax, 1.35 * rmax);
+      car.psi += (r - k * v) * h;
+      const want = v * Math.tan(car.psi) + (assist * k * v * v) / 9, slip = car.vz - want;
+      acc = clamp(-slip * 9, -grip, grip);
+      car.vz += (acc - k * v * v) * h;
+      const sl = Math.abs(slip) - 1.2;
+      if (sl > 0) { skid = Math.max(skid, Math.min(1, sl / 4)); scaleSpeed(car, 1 - Math.min(0.5, sl * 0.07) * h); }
+    } else { // ilmassa auto jatkaa suoraan, vaikka tie kääntyy; pieni ohjausvara
+      car.psi += (-k * v * (1 - 0.5 * assist) + car.st * 0.35) * h;
+      car.vz += (-k * v * v * (1 - 0.6 * assist) + car.st * 4) * h;
+    }
+    car.latA += (acc - car.latA) * Math.min(1, h * 8);
+    car.psi = clamp(car.psi, -0.75, 0.75);
+    car.z += car.vz * h;
+    if (Math.abs(car.z) > W) {
+      const s = Math.sign(car.z);
+      car.z = s * W;
+      if (car.vz * s > 0) {
+        const hit = car.vz * s;
+        if (hit > 0.8) { car.wallHit = Math.max(car.wallHit, hit); scaleSpeed(car, 1 - Math.min(0.35, hit * 0.035)); car.vz *= -0.3; } else car.vz = 0;
+      }
+      if (car.psi * s > 0) car.psi *= 1 - Math.min(1, 7 * h);
+      scaleSpeed(car, 1 - 0.5 * h);
+    }
+  }
+  car.skid += (skid - car.skid) * Math.min(1, dt * 10);
+  // kallistus: toinen puoli kiven päällä tai mutkassa
+  let roll = 0;
+  if (car.groundedAny) {
+    if (!car.bike) roll = Math.atan((T.obsAt(car.x, car.z - car.tw) - T.obsAt(car.x, car.z + car.tw)) / (2 * car.tw)) - car.latA * 0.009;
+    else roll = Math.atan(car.latA / 9.81) * 0.75;
+  } else if (car.bike) roll = car.st * 0.25;
+  car.roll += (clamp(roll, -0.7, 0.7) - car.roll) * Math.min(1, dt * 11);
+}
+
+// Lähtöruudukko: kaikki samalla viivalla, tasavälein tien leveydellä
+export function gridZ(i, n, road) { return n < 2 ? 0 : -(road - 1.2) + (2 * (road - 1.2) * i) / (n - 1); }

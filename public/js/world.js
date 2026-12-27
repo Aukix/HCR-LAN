@@ -17,13 +17,13 @@ export function mulberry32(a) {
   };
 }
 const lat = (i, s) => hash32(i, s) * 2 - 1;
-function noise(x, s) {
+export function noise(x, s) {
   const i = Math.floor(x), t = x - i;
   const p0 = lat(i - 1, s), p1 = lat(i, s), p2 = lat(i + 1, s), p3 = lat(i + 2, s);
   return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
 }
-const smooth01 = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+export const smooth01 = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // Vaikeutuminen pitkällä matkalla: 0 ennen 2500 m, ~1 kun 6000 m, jatkaa hitaasti kasvuaan (max 1.6)
 export const LATE = { start: 2500, len: 3500, big: 0.3, mid: 0.8, small: 1.6 };
@@ -424,6 +424,7 @@ export class Car {
   }
   sub(h, gas, brake, air = 0) {
     const p = this.p, T = this.T;
+    if (T.is3d) { T.lz = this.z || 0; T.tw = this.tw || 0; } // 3D: maasto luetaan auton omalta kaistalta
     const c = Math.cos(this.a), s = Math.sin(this.a);
     const ux = s, uy = -c, nx = c, ny = s;
     let fx = this.ex[0], fy = -this.m * this.g + this.ex[1], tq = this.ex[2];

@@ -65,6 +65,7 @@ export class Renderer {
     const { cam, W, H, dpr } = this;
     this.ctx.setTransform(dpr * cam.s, 0, 0, -dpr * cam.s, dpr * (W / 2 - cam.x * cam.s), dpr * (H / 2 + cam.y * cam.s));
   }
+  wipe() { this.screenTf(); this.ctx.clearRect(0, 0, this.W, this.H); } // läpinäkyväksi (3D-kuva alla)
   screenTf() { this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); }
 
   emit(x, y, vx, vy, col, size = 0.12, life = 0.6) {

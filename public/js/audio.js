@@ -33,6 +33,13 @@ export class Sound {
     this.tur = c.createOscillator(); this.tur.type = 'sine';
     this.turGain = c.createGain(); this.turGain.gain.value = 0;
     this.tur.connect(this.turGain); this.turGain.connect(this.master); this.tur.start();
+    // luisu (3D-tila): jatkuva kohina, voimakkuus sivuluisun mukaan
+    const n = c.sampleRate, nb = c.createBuffer(1, n, n), nd = nb.getChannelData(0);
+    for (let i = 0; i < n; i++) nd[i] = Math.random() * 2 - 1;
+    const sk = c.createBufferSource(); sk.buffer = nb; sk.loop = true;
+    this.skF = c.createBiquadFilter(); this.skF.type = 'bandpass'; this.skF.Q.value = 1.2;
+    this.skG = c.createGain(); this.skG.gain.value = 0;
+    sk.connect(this.skF); this.skF.connect(this.skG); this.skG.connect(this.master); sk.start();
     this.configure({});
   }
   // ---------- taustamusiikki (syntetisoitu, iloinen kantrihenkinen lenkki) ----------
@@ -98,6 +105,12 @@ export class Sound {
     this.tur.frequency.setTargetAtTime(1400 + rpm * 2600, t, 0.15);
     this.turGain.gain.setTargetAtTime(gas ? 0.012 * Math.min(1, rpm * rpm * 1.4) : 0, t, gas ? 0.25 : 0.05);
   }
+  skid(v, tarmac) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.skF.frequency.setTargetAtTime(tarmac ? 1500 : 620, t, 0.05);
+    this.skG.gain.setTargetAtTime(v * (tarmac ? 0.2 : 0.28), t, 0.06);
+  }
   blowoff() {
     if (!this.ctx || this.muted) return;
     const c = this.ctx, n = Math.floor(c.sampleRate * 0.35);
@@ -136,7 +149,7 @@ export class Sound {
     this.eng.frequency.setTargetAtTime(fr, t, 0.06);
     this.eng2.frequency.setTargetAtTime(fr * 0.5, t, 0.06);
     this.engGain.gain.setTargetAtTime(on ? 0.035 + 0.05 * thr : 0, t, 0.12);
-    if (!on && this.turGain) this.turGain.gain.setTargetAtTime(0, t, 0.05);
+    if (!on && this.turGain) { this.turGain.gain.setTargetAtTime(0, t, 0.05); this.skG.gain.setTargetAtTime(0, t, 0.05); }
   }
   blip(freq, dur = 0.08, type = 'sine', vol = 0.2, slide = 0, delay = 0) {
     if (!this.ctx || this.muted) return;

@@ -31,6 +31,28 @@ Tarkista myös, että kotiverkko on Windowsissa merkitty **yksityiseksi** verkok
 - Androidilla peli menee koko näytön tilaan, kun liityt peliin.
 - iPhonella: Safari → Jaa → **Lisää Koti-valikkoon**, niin peli aukeaa koko näytölle.
 
+## 3D-ajotila
+
+Isäntä valitsee aulassa **Ajotilan**: *3D – takaa kuvattu* (oletus) tai *2D – sivukuva* (alkuperäinen peli).
+3D-tilassa samat kentät, ajoneuvot, päivitykset, voltit ja kolikot ovat käytössä, mutta tiellä on
+leveyttä ja mutkia – ja autoa ohjataan itse:
+
+- **Puhelin:** vasemmalla ohjausalue (sormi vasemmalle/oikealle, mitä kauemmas keskeltä sitä jyrkemmin),
+  oikealla JARRU ja KAASU. 🎥-nappi vaihtaa kameran takaa ohjaamoon ja takaisin.
+- **Tietokone:** ↑ / W = kaasu, ↓ / S = jarru, ← → / A D = ohjaus, C = kamera, N tai välilyönti = ilokaasu.
+- Kivet, kannot, rungot ja kraatterit voi **väistää**. Suolla pitkospuut ovat vain osassa tietä: ohjaa sillalle!
+- Kolikot ja kanisterit ovat eri kaistoilla; kanisterin yllä on punainen valokeila, joka näkyy kauas.
+- Piennar hidastaa ja reunavalliin osuminen vie vauhtia. Liukkaalla ja kovassa vauhdissa auto luisuu,
+  ja ilmassa auto lentää suoraan, vaikka tie kääntyisi – hidasta ennen mutkaa.
+- Ruudun **maastoprofiili** näyttää mäet, hypyt ja oman auton asennon sivulta. Mutkanuoli muuttuu
+  keltaiseksi tai punaiseksi, kun vauhtia on mutkaan liikaa.
+- **Ohjausapu** (⚙ Asetukset): *Vahva* seuraa tietä puolestasi (hyvä pienille kuskeille), *Normaali* auttaa
+  hieman, *Pois* = ohjaat mutkat kokonaan itse.
+- 3D-tilalla on omat ennätykset, koska rata on erilainen kuin sivukuvassa.
+
+Grafiikka on omaa WebGL-koodia, joten nettiyhteyttä tai lisäosia ei tarvita. Tarkkuus joustaa itsestään,
+jos laite ei pysy perässä. Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
+
 ## Peli
 
 - **Pisin matka**: aja niin pitkälle kuin pääset. Kierros päättyy, kun kaadut (pää osuu maahan)
@@ -69,7 +91,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
 
 ## Näppäimet tietokoneella
 
-→ / D = kaasu, ← / A = jarru / peruutus, Esc = valikko, M = kaikki äänet päälle/pois
+2D: → / D = kaasu, ← / A = jarru / peruutus. 3D: katso yllä. Molemmissa: Esc = valikko, M = kaikki äänet päälle/pois
 
 ## Tiedostot
 
@@ -77,7 +99,11 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
 - `public/` – itse peli (HTML5 canvas)
   - `shared/data.js` – kentät, ajoneuvot ja päivitykset (näitä on helppo säätää)
   - `js/world.js` – maasto ja fysiikka
-  - `js/render.js` – grafiikka
+  - `js/render.js` – 2D-grafiikka
+  - `js/track3d.js` – 3D-rata: mutkat, kaistat, ohjaus ja luisu
+  - `js/view3d.js` – 3D-näkymä: kamera, maasto, valot (kenttien 3D-värit: taulukko `S3`)
+  - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
+  - `js/gl3.js` – pieni WebGL-moottori
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka
 
 ## Ylläpito: kolikoiden antaminen

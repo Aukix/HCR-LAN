@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES,
+  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
 
@@ -36,6 +36,7 @@ function getProfile(name) {
   const p = profiles[key];
   p.wins ||= 0;
   p.trophyRewards ||= [];
+  p.best3d ||= {};  // 3D-tilan ennätykset erikseen (rata on eri kuin sivukuvassa)
   p.items ||= {};   // lisävarusteet: kulutustavarat (kpl)
   p.gear ||= [];    // lisävarusteet: pysyvät
   p.owned = p.owned.filter(v => VEHICLES[v]);
@@ -161,7 +162,7 @@ let nextId = 1;
 const room = {
   phase: 'lobby', // lobby | running | results
   hostId: null,
-  settings: { stage: 'niitty', mode: 'distance', raceLen: 1000, upgrades: 'own' },
+  settings: { stage: 'niitty', view: '3d', mode: 'distance', raceLen: 1000, upgrades: 'own' },
   seed: 1, round: 0, startedAt: 0, results: null, parts: [],
 };
 
@@ -445,6 +446,7 @@ function onConnect(ws, local = false) {
         if (!isHost || room.phase === 'running') break;
         if (STAGES[m.stage]) room.settings.stage = m.stage;
         if (MODES[m.mode]) room.settings.mode = m.mode;
+        if (VIEWS[m.view]) room.settings.view = m.view;
         if (RACE_LENGTHS.includes(Number(m.raceLen))) room.settings.raceLen = Number(m.raceLen);
         if (UPGRADE_RULES[m.upgrades]) room.settings.upgrades = m.upgrades;
         broadcast(lobbyState());
@@ -484,10 +486,10 @@ function onConnect(ws, local = false) {
         p.dist = Math.max(p.dist, Number(m.dist) || 0);
         p.reason = ['crash', 'fuel', 'finish', 'quit'].includes(m.reason) ? m.reason : 'quit';
         if (p.reason === 'finish') p.time = Math.max(0, (Date.now() - room.startedAt) / 1000);
-        const st = room.settings.stage;
-        if (room.settings.mode === 'distance' && p.dist > (p.profile.best[st] || 0)) {
-          p.profile.best[st] = Math.round(p.dist);
-          feed(`${p.name} teki uuden ennätyksen: ${Math.round(p.dist)} m (${STAGES[st].name})!`);
+        const st = room.settings.stage, is3d = room.settings.view === '3d', best = is3d ? p.profile.best3d : p.profile.best;
+        if (room.settings.mode === 'distance' && p.dist > (best[st] || 0)) {
+          best[st] = Math.round(p.dist);
+          feed(`${p.name} teki uuden ennätyksen: ${Math.round(p.dist)} m (${STAGES[st].name}${is3d ? ', 3D' : ''})!`);
         }
         saveProfiles();
         const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: `maalissa ${p.time?.toFixed(1)} s`, quit: 'luovutti' }[p.reason];

@@ -411,6 +411,8 @@ export const TROPHY_REWARDS = [
 ];
 
 export const MODES = { distance: 'Pisin matka', race: 'Kisa maaliin' };
+// Ajotila: 3D = tiellä on leveys ja mutkat, ohjataan itse; 2D = perinteinen sivukuva
+export const VIEWS = { '3d': '3D – takaa kuvattu', '2d': '2D – sivukuva' };
 export const UPGRADE_RULES = { own: 'Omat päivitykset', none: 'Ei päivityksiä (tasapeli)', max: 'Kaikki täysillä' };
 export const RACE_LENGTHS = [500, 1000, 2000, 3000, 5000];
 

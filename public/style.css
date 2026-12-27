@@ -2,7 +2,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #16212e; color: #fff;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; touch-action: none;
   -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
-#game { position: fixed; inset: 0; display: block; }
+#game, #game3d { position: fixed; inset: 0; display: block; }
 .hidden { display: none !important; }
 
 .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
@@ -182,3 +182,21 @@ label.tog.spect { margin-top: 8px; font-size: .9em; }
 #btn-nitro small { font-size: 13px; opacity: .9; }
 #btn-nitro.on { background: linear-gradient(#ffb300, #f57c00); transform: scale(.96); }
 body:not(.touch) #btn-nitro { bottom: 20px; width: 150px; height: 46px; }
+
+/* 3D-tila: ohjausalue vasemmalla, polkimet vierekkäin oikealla */
+#btn-cam { position: absolute; right: calc(max(10px, env(safe-area-inset-right)) + 52px); top: max(8px, env(safe-area-inset-top)); pointer-events: auto;
+  background: rgba(0,0,0,0.4); width: 44px; height: 40px; padding: 0; font-size: 18px; }
+#steer-pad { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); width: min(34vw, 300px); height: min(38vh, 170px);
+  border-radius: 22px; pointer-events: auto; touch-action: none; display: none; align-items: center; justify-content: space-between; padding: 0 6%;
+  border: 3px solid rgba(255,255,255,0.35); background: linear-gradient(90deg, rgba(255,255,255,0.14), rgba(255,255,255,0.02) 50%, rgba(255,255,255,0.14)), rgba(0,0,0,0.28); }
+#steer-pad b { font-size: clamp(24px, 8vh, 40px); color: rgba(255,255,255,0.8); }
+#steer-knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,179,0,0.55); border: 3px solid rgba(255,255,255,0.7); }
+body.touch.m3d.driving #steer-pad { display: flex; }
+body.m3d:not(.driving) .pedal { display: none; }
+body.m3d .pedal { width: min(16vw, 150px); }
+body.m3d .pedal.brake { left: auto; right: calc(max(14px, env(safe-area-inset-right)) + min(16vw, 150px) + 12px); height: min(34vh, 160px); }
+body.m3d.pedal-s .pedal { width: min(12vw, 110px); }
+body.m3d.pedal-s .pedal.brake { right: calc(max(14px, env(safe-area-inset-right)) + min(12vw, 110px) + 12px); height: min(26vh, 120px); }
+body.m3d.pedal-l .pedal { width: min(19vw, 180px); }
+body.m3d.pedal-l .pedal.brake { right: calc(max(14px, env(safe-area-inset-right)) + min(19vw, 180px) + 12px); height: min(46vh, 220px); }
+body.m3d #btn-nitro { width: min(16vw, 150px); }

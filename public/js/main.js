@@ -1,16 +1,22 @@
 // Mäkimestari LAN – asiakas: käyttöliittymä, verkko ja pelisilmukka.
 import {
-  STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, UPGRADE_RULES, RACE_LENGTHS,
+  STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
   ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
-import { Renderer, drawPreview } from './render.js';
+import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ } from './track3d.js';
+import { Renderer, drawPreview, drawVehicle } from './render.js';
+import { View3D } from './view3d.js';
+import { dims } from './models3d.js';
 import { Sound } from './audio.js';
 import { makeQR } from '../shared/qr.js';
 
 const $ = s => document.querySelector(s);
 const R = new Renderer($('#game'));
+const V3 = new View3D($('#game3d')); // 3D-näkymä; V3.ok = false, jos laite ei tue WebGL:ää
+if ('ontouchstart' in window || navigator.maxTouchPoints > 0) V3.lift = 1.3; // puhelimessa auto ylemmäs, polkimien välistä näkyviin
+const fx = (...a) => (S.game?.v3 ? V3 : R).emit(...a); // hiukkaset käytössä olevaan näkymään
 const snd = new Sound();
 const TAU = Math.PI * 2;
 const fmt = n => Math.floor(n).toLocaleString('fi-FI');
@@ -25,7 +31,7 @@ const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 document.body.classList.toggle('touch', isTouch);
 
 // ---------------- asetukset ----------------
-const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high' };
+const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high', assist: '0.5', cam: 'chase' };
 let OPT = { ...OPT_DEF };
 try { OPT = { ...OPT_DEF, ...JSON.parse(localStorage.getItem('mm_opts') || '{}') }; } catch {}
 function applyOpts() {
@@ -34,6 +40,8 @@ function applyOpts() {
   document.body.classList.remove('pedal-s', 'pedal-m', 'pedal-l');
   document.body.classList.add('pedal-' + OPT.pedal);
   R.setLow(OPT.gfx === 'low');
+  V3.setLow(OPT.gfx === 'low');
+  V3.mode = OPT.cam;
 }
 applyOpts();
 const vib = ms => { if (OPT.vibra && navigator.vibrate) try { navigator.vibrate(ms); } catch {} };
@@ -43,7 +51,7 @@ function openSettings() {
   $('#set-name').value = S.profile?.name || $('#name').value;
   $('#rename-msg').textContent = '';
   for (const k of ['music', 'sfx', 'vibra', 'hints']) $('#opt-' + k).checked = !!OPT[k];
-  for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx']) $('#opt-' + k).value = OPT[k];
+  for (const k of ['musicVol', 'sfxVol', 'pedal', 'gfx', 'assist', 'cam']) $('#opt-' + k).value = OPT[k];
   renderSetColors();
   fillSetQR();
   renderAdmin();
@@ -84,7 +92,7 @@ function renderSetColors() {
 }
 for (const k of ['music', 'sfx', 'vibra', 'hints']) $('#opt-' + k).onchange = e => { OPT[k] = e.target.checked; applyOpts(); };
 for (const k of ['musicVol', 'sfxVol']) $('#opt-' + k).oninput = e => { OPT[k] = Number(e.target.value); applyOpts(); };
-for (const k of ['pedal', 'gfx']) $('#opt-' + k).onchange = e => { OPT[k] = e.target.value; applyOpts(); };
+for (const k of ['pedal', 'gfx', 'assist', 'cam']) $('#opt-' + k).onchange = e => { OPT[k] = e.target.value; applyOpts(); };
 $('#set-close').onclick = () => $('#settings').classList.add('hidden');
 $('#btn-rename').onclick = () => {
   const name = $('#set-name').value.trim();
@@ -119,6 +127,7 @@ function connect() {
 }
 function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 const isHost = () => S.lobby && S.lobby.hostId === S.id;
+const bestOf = (P, st) => (st.view === '3d' ? P?.best3d : P?.best)?.[st.stage] || 0; // 3D:llä omat ennätykset
 const maxMode = () => S.lobby?.settings?.upgrades === 'max';
 const curVeh = () => (maxMode() && S.free) || S.profile.selected;
 
@@ -310,14 +319,15 @@ function renderLobby() {
     ? 'Kaverit liittyvät selaimella osoitteessa:<br>' + L.addresses.map(a => `<b>${esc(a)}</b>`).join('<br>')
     : '';
   fillSelect($('#set-stage'), Object.entries(STAGES).map(([k, s]) => [k, s.name]), st.stage);
+  fillSelect($('#set-view'), Object.entries(VIEWS), st.view);
   fillSelect($('#set-mode'), Object.entries(MODES), st.mode);
   fillSelect($('#set-len'), RACE_LENGTHS.map(l => [l, `${l} m`]), st.raceLen);
   fillSelect($('#set-upg'), Object.entries(UPGRADE_RULES), st.upgrades);
-  for (const s of ['#set-stage', '#set-mode', '#set-len', '#set-upg']) $(s).disabled = !host || L.phase === 'running';
+  for (const s of ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg']) $(s).disabled = !host || L.phase === 'running';
   $('#lbl-len').style.display = st.mode === 'race' ? '' : 'none';
   $('#stage-desc').textContent = STAGES[st.stage].desc + (STAGES[st.stage].coinMul ? ` Kolikot x${STAGES[st.stage].coinMul}.` : '');
-  const best = P.best?.[st.stage];
-  $('#best').textContent = best ? `Oma ennätys (${STAGES[st.stage].name}): ${fmt(best)} m` : '';
+  const best = bestOf(P, st);
+  $('#best').textContent = best ? `Oma ennätys (${STAGES[st.stage].name}${st.view === '3d' ? ', 3D' : ''}): ${fmt(best)} m` : '';
   const v = curVeh();
   $('#my-car-name').innerHTML = `<b>${esc(VEHICLES[v].name)}</b> <small>${maxMode() ? '⚡ täydet tehot' : upgSummary(v)}</small>`;
   const me = L.players.find(p => p.id === S.id);
@@ -334,8 +344,8 @@ function upgSummary(v) {
   const u = S.profile.upg?.[v] || {};
   return UPGRADES.map(x => `${x.name[0]}${u[x.id] || 0}`).join(' ');
 }
-const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value });
-for (const s of ['#set-stage', '#set-mode', '#set-len', '#set-upg']) $(s).onchange = sendSettings;
+const sendSettings = () => send({ t: 'settings', stage: $('#set-stage').value, view: $('#set-view').value, mode: $('#set-mode').value, raceLen: Number($('#set-len').value), upgrades: $('#set-upg').value });
+for (const s of ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg']) $(s).onchange = sendSettings;
 $('#btn-start').onclick = () => { snd.init(); send({ t: 'start' }); };
 $('#btn-watch').onclick = () => { if (S.lastStart) startGame(S.lastStart, true); };
 $('#btn-garage').onclick = () => { S.garageSel = curVeh(); show('garage'); };
@@ -446,10 +456,15 @@ $('#btn-tolobby').onclick = () => send({ t: 'tolobby' });
 $('#btn-garage2').onclick = () => { S.garageSel = curVeh(); show('garage'); };
 
 // ---------------- ohjaus ----------------
-const input = { gas: false, brake: false, kGas: false, kBrake: false, tGas: false, tBrake: false };
-function syncInput() { input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake; }
+const input = { gas: false, brake: false, steer: 0, kGas: false, kBrake: false, tGas: false, tBrake: false, kLeft: false, kRight: false, tSteer: 0 };
+function syncInput() {
+  input.gas = input.kGas || input.tGas; input.brake = input.kBrake || input.tBrake;
+  input.steer = Math.max(-1, Math.min(1, (input.kRight ? 1 : 0) - (input.kLeft ? 1 : 0) + input.tSteer));
+}
 const NOFUEL_TIME = 10; // sekuntia aikaa löytää kanisteri bensan loputtua
 const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['ArrowLeft', 'KeyA', 'ArrowDown', 'KeyS'];
+// 3D-tilassa sivunuolet ohjaavat: ↑/W kaasu, ↓/S jarru, ←→/AD ohjaus
+const KEYS3 = { ArrowUp: 'kGas', KeyW: 'kGas', ArrowDown: 'kBrake', KeyS: 'kBrake', ArrowLeft: 'kLeft', KeyA: 'kLeft', ArrowRight: 'kRight', KeyD: 'kRight' };
 // Palvelinkone (läppäri) on oletuksena katsoja – valinta muistetaan, ja sen voi vaihtaa aulassa
 async function isServerMachine() {
   if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) return true;
@@ -480,19 +495,27 @@ $('#game').addEventListener('pointerup', () => { if (S.screen === 'game') cycleW
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (S.game && !S.game.car && S.screen === 'game' && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) { cycleWatch(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
-  if (GAS_KEYS.includes(e.code)) { input.kGas = true; e.preventDefault(); }
-  if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
+  if (S.game?.t3 && S.screen === 'game') {
+    if (KEYS3[e.code]) { input[KEYS3[e.code]] = true; e.preventDefault(); }
+    if (e.code === 'KeyC' && !e.repeat) toggleCam();
+  } else {
+    if (GAS_KEYS.includes(e.code)) { input.kGas = true; e.preventDefault(); }
+    if (BRAKE_KEYS.includes(e.code)) { input.kBrake = true; e.preventDefault(); }
+  }
   if (e.code === 'Escape' && S.screen === 'game') togglePause();
   if ((e.code === 'KeyN' || e.code === 'Space') && S.screen === 'game') { fireNitro(); e.preventDefault(); }
   if (e.code === 'KeyM') { const on = !(OPT.sfx || OPT.music); OPT.sfx = OPT.music = on; applyOpts(); }
   syncInput();
 });
 addEventListener('keyup', e => {
-  if (GAS_KEYS.includes(e.code)) input.kGas = false;
-  if (BRAKE_KEYS.includes(e.code)) input.kBrake = false;
+  if (S.game?.t3) { if (KEYS3[e.code]) input[KEYS3[e.code]] = false; }
+  else {
+    if (GAS_KEYS.includes(e.code)) input.kGas = false;
+    if (BRAKE_KEYS.includes(e.code)) input.kBrake = false;
+  }
   syncInput();
 });
-addEventListener('blur', () => { input.kGas = input.kBrake = input.tGas = input.tBrake = false; syncInput(); });
+addEventListener('blur', () => releaseAll());
 // Polkimet. Kosketuksessa tila lasketaan joka tapahtumalla uudelleen siitä, missä sormet OIKEASTI ovat
 // (e.touches) – näin poljin ei voi jäädä pohjaan, vaikka selain hukkaisi sormen nostamisen.
 const PEDALS = [[$('#pedal-gas'), 'tGas'], [$('#pedal-brake'), 'tBrake']];
@@ -503,6 +526,19 @@ function setPedal(key, on) {
   if (on) snd.init();
   syncInput();
 }
+const PAD = $('#steer-pad'), KNOB = $('#steer-knob');
+function setSteer(v) {
+  if (input.tSteer === v) return;
+  input.tSteer = v;
+  KNOB.style.transform = `translateX(${v * PAD.clientWidth * 0.34}px)`;
+  syncInput();
+}
+function toggleCam() {
+  OPT.cam = OPT.cam === 'fp' ? 'chase' : 'fp';
+  applyOpts();
+  toast(OPT.cam === 'fp' ? '🎥 Ohjaamosta' : '🎥 Takaa', '#fff', 0.9);
+}
+$('#btn-cam').onclick = toggleCam;
 function hitPedal(x, y) {
   for (const [el, key] of PEDALS) {
     const r = el.getBoundingClientRect(), m = 14;
@@ -514,6 +550,17 @@ function touchPedals(e) {
   const held = new Set();
   for (const t of e.touches) { const k = hitPedal(t.clientX, t.clientY); if (k) held.add(k); }
   for (const [, key] of PEDALS) setPedal(key, held.has(key));
+  // ohjausalue (3D): sormen paikka alueen keskikohdasta = ratin asento
+  let steer = 0, onPad = false;
+  const pr = PAD.getBoundingClientRect();
+  if (pr.width) for (const t of e.touches) {
+    const x = t.clientX, y = t.clientY;
+    if (x < pr.left - 20 || x > pr.right + 40 || y < pr.top - 40 || y > pr.bottom + 30) continue;
+    const v = (x - (pr.left + pr.right) / 2) / (pr.width * 0.36);
+    steer = Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v) - 0.08)); onPad = true;
+  }
+  setSteer(steer);
+  if (onPad && e.type !== 'touchend' && e.cancelable) for (const t of e.changedTouches) if (PAD.contains(t.target)) { e.preventDefault(); break; }
   if ((e.type === 'touchstart' || e.type === 'touchmove') && held.size && e.cancelable) {
     for (const t of e.changedTouches) if (hitPedal(t.clientX, t.clientY)) { e.preventDefault(); break; }
   }
@@ -525,7 +572,7 @@ for (const [el, key] of PEDALS) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, e => { if (e.pointerType !== 'touch') setPedal(key, false); });
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-const releaseAll = () => { input.kGas = input.kBrake = false; for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
+const releaseAll = () => { input.kGas = input.kBrake = input.kLeft = input.kRight = false; setSteer(0); for (const [, key] of PEDALS) setPedal(key, false); syncInput(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
 function togglePause() {
@@ -592,8 +639,9 @@ $('#p-lobby').onclick = () => { togglePause(); S.game = null; show('lobby'); };
 function startGame(m, spectate) {
   releaseAll();
   const st = m.settings;
-  const T = new Terrain(st.stage, m.seed);
-  const P = new Pickups(T, m.seed);
+  const t3 = st.view === '3d'; // rata on kaikilla sama; v3 = piirretäänkö se 3D:nä tällä laitteella
+  const T = t3 ? new Terrain3(st.stage, m.seed) : new Terrain(st.stage, m.seed);
+  const P = t3 ? new Pickups3(T, m.seed) : new Pickups(T, m.seed);
   S.parts = new Map(m.parts.map(p => [p.id, p]));
   S.ghostBuf = new Map();
   const me = m.parts.find(p => p.id === S.id);
@@ -602,8 +650,10 @@ function startGame(m, spectate) {
     const def = VEHICLES[me.vehicle];
     params = applyGear(applyUpgrades(def, me.upg), me.gear || [], STAGES[st.stage]);
     car = new Car(def, params, T, 0);
+    if (t3) initLateral(car, dims(me.vehicle), gridZ(m.parts.indexOf(me), m.parts.length, T.road));
   }
   S.game = {
+    t3, v3: t3 && V3.ok,
     T, P, stage: STAGES[st.stage], settings: st, car, spectate: !car,
     vid: me?.vehicle, col: me?.color,
     countdown: spectate ? 0 : (m.countdown || 3), lastBeep: 4, time: 0,
@@ -612,8 +662,13 @@ function startGame(m, spectate) {
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
     meteors: [], meteorDone: new Set(), craterHits: new Map(),
     gear: me?.gear || [], itemsOk: !!me?.items, nitroT: 0, reviveX: null,
-    best: S.profile?.best?.[st.stage] || 0,
+    best: bestOf(S.profile, st),
   };
+  V3.particles = [];
+  document.body.classList.toggle('m3d', t3);
+  document.body.classList.toggle('driving', !!car);
+  $('#btn-cam').classList.toggle('hidden', !S.game.v3);
+  if (t3 && !V3.ok) addFeed('Laitteesi ei tue 3D-grafiikkaa – näytetään sivukuva');
   if (car) { R.cam.x = car.x + 4; R.cam.y = car.y + 1; }
   R.cam.s = R.baseScale(S.game.stage);
   R.particles = [];
@@ -633,6 +688,7 @@ function finishRun(reason) {
   const g = S.game;
   if (!g || g.done) return;
   g.done = true; g.endReason = reason;
+  document.body.classList.remove('driving');
   flushCoins();
   send({ t: 'done', dist: g.maxX, reason });
   sendState();
@@ -649,6 +705,7 @@ function sendState() {
   if (!g || !g.car) return;
   const s = g.car.pack();
   s.push(Math.round(g.maxX), g.done ? 1 : 0);
+  if (g.t3) for (const v of [g.car.z, g.car.psi, g.car.roll]) s.push(Math.round(v * 1000) / 1000);
   send({ t: 'st', s, d: g.maxX });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
@@ -683,11 +740,12 @@ $('#btn-nitro').addEventListener('pointerdown', e => { e.preventDefault(); fireN
 function respawn() {
   const g = S.game, car = g.car;
   if (g.reviveX != null) { // turvakypärä: jatketaan samasta kohdasta, bensa säilyy
-    car.place(g.reviveX); g.reviveX = null; g.combo = 1; g.airT = 0; g.airRot = 0;
+    car.place(g.reviveX); g.reviveX = null; if (g.t3) { resetLateral(car, car.z * 0.6); V3.cut(); } g.combo = 1; g.airT = 0; g.airRot = 0;
     return;
   }
   const cp = Math.max(0, Math.floor((car.x - 5) / 100) * 100);
   car.place(g.T.safeX(cp + 3));
+  if (g.t3) { resetLateral(car); V3.cut(); }
   g.fuel = 1; g.combo = 1; g.airT = 0; g.airRot = 0; g.noFuelT = 0;
   toast('Takaisin tarkistuspisteelle', '#fff', 1.2);
 }
@@ -717,11 +775,18 @@ function updateGame(dt) {
     const F = car.m * NITRO_ACC, c = Math.cos(car.a), s = Math.sin(car.a);
     car.ex[0] = c * F; car.ex[1] = s * F;
     const bx = car.x - c * 1.6, by = car.y - s * 1.6 + 0.1;
-    for (let i = 0; i < 3; i++) R.emit(bx, by, -c * (6 + Math.random() * 4) + (Math.random() - 0.5) * 2, -s * 6 + (Math.random() - 0.5) * 2, ['#4fc3f7', '#e1f5fe', '#ffab40'][i], 0.16, 0.35);
+    for (let i = 0; i < 3; i++) fx(bx, by, -c * (6 + Math.random() * 4) + (Math.random() - 0.5) * 2, -s * 6 + (Math.random() - 0.5) * 2, ['#4fc3f7', '#e1f5fe', '#ffab40'][i], 0.16, 0.35);
     if (g.nitroT <= 0) updateNitroBtn();
   } else { if (g.nitroT > 0 && !canDrive) g.nitroT = 0; car.ex[0] = car.ex[1] = 0; }
   car.step(dt, gas, brake, air);
-  if (wasAir && car.groundedAny && vyBefore < -5 && !car.crashed) snd.land(Math.min(1, -vyBefore / 14));
+  if (g.t3) {
+    stepLateral(car, dt, canDrive ? input.steer : 0, Number(OPT.assist));
+    V3.emitZ = car.z;
+    if (car.wallHit > 1.5 && !(g.wallT > 0)) { g.wallT = 0.35; snd.land(Math.min(1, car.wallHit / 8)); vib(40); V3.bump(car.wallHit / 9); }
+    g.wallT = Math.max(0, (g.wallT || 0) - dt);
+    snd.skid(car.skid > 0.15 && car.grounded && !g.done ? car.skid : 0, g.stage.road ? 1 : 0);
+  }
+  if (wasAir && car.groundedAny && vyBefore < -5 && !car.crashed) { snd.land(Math.min(1, -vyBefore / 14)); V3.bump(-vyBefore / 16); }
   if (g.lastGas && !gas && g.lastRpm > 0.55) snd.blowoff();
   g.lastGas = gas;
   if (!wasCrashed && car.crashed) { snd.crash(); vib(200); }
@@ -734,13 +799,14 @@ function updateGame(dt) {
     const mag = g.gear.includes('magnet');
     for (const c of g.P.coins) {
       if (c.taken || Math.abs(c.x - car.x) > (mag ? 6 : 3)) continue;
-      if (mag) { const d = Math.hypot(c.x - car.x, c.y - car.y); if (d < 5.5) { const k = Math.min(1, dt * 9); c.x += (car.x - c.x) * k; c.y += (car.y - c.y) * k; } }
+      if (mag) { const d = Math.hypot(c.x - car.x, c.y - car.y, g.t3 ? c.z - car.z : 0); if (d < 5.5) { const k = Math.min(1, dt * 9); c.x += (car.x - c.x) * k; c.y += (car.y - c.y) * k; if (g.t3) c.z += (car.z - c.z) * k; } }
+      if (g.t3 && Math.abs(c.z - car.z) > car.hw + 0.55) continue;
       let hit = Math.hypot(c.x - car.x, c.y - car.y) < 1.4;
       for (const w of car.wh) if (Math.hypot(c.x - w.x, c.y - w.y) < w.r + 0.4) hit = true;
       if (hit) { c.taken = true; addCoins(Math.round(c.v * (g.stage.coinMul || 1))); snd.coin(); }
     }
     for (const f of g.P.fuel) {
-      if (f.taken || Math.abs(f.x - car.x) > 3) continue;
+      if (f.taken || Math.abs(f.x - car.x) > 3 || (g.t3 && Math.abs(f.z - car.z) > car.hw + 0.9)) continue;
       let hit = Math.hypot(f.x - car.x, f.y - car.y) < 1.8;
       for (const w of car.wh) if (Math.hypot(f.x - w.x, f.y - w.y) < w.r + 0.7) hit = true;
       if (hit) { f.taken = true; g.fuel = 1; snd.fuel(); toast('Tankki täynnä!', '#ff8a80', 1.3); }
@@ -750,24 +816,26 @@ function updateGame(dt) {
       for (const o of g.T.obstsIn(car.x + 10, car.x + 36)) {
         if (o.type !== 'crater' || !o.meteor || g.meteorDone.has(o.c) || car.x < o.c - 34) continue;
         g.meteorDone.add(o.c);
-        const ty = g.T.height(o.c) + 0.3;
-        g.meteors.push({ tx: o.c, ty, sx: o.c + 16 + Math.random() * 8, sy: ty + 34, t: 0, T: 1.35 });
+        const ty = (g.t3 ? g.T.h0(o.c) - o.h : g.T.height(o.c)) + 0.3;
+        g.meteors.push({ tx: o.c, tz: o.z || 0, ty, sx: o.c + 16 + Math.random() * 8, sy: ty + 34, t: 0, T: 1.35 });
         toast('☄️ Meteoriitti!', '#ffab40', 1.2);
       }
       for (const m of g.meteors) {
         m.t += dt;
-        if (Math.random() < 0.8) R.emit(m.sx + (m.tx - m.sx) * (m.t / m.T), m.sy + (m.ty - m.sy) * (m.t / m.T), (Math.random() - 0.5) * 2, 1, Math.random() < 0.5 ? '#ffb74d' : '#ff7043', 0.2, 0.5);
+        if (Math.random() < 0.8) fx(m.sx + (m.tx - m.sx) * (m.t / m.T), m.sy + (m.ty - m.sy) * (m.t / m.T), (Math.random() - 0.5) * 2, 1, Math.random() < 0.5 ? '#ffb74d' : '#ff7043', 0.2, 0.5, m.tz);
         if (m.t >= m.T && !m.hit) {
           m.hit = true;
           g.craterHits.set(m.tx, g.time);
-          for (let i = 0; i < 40; i++) R.emit(m.tx, m.ty, (Math.random() - 0.5) * 14, 3 + Math.random() * 9, ['#ff9800', '#ffeb3b', '#6d4c41', '#8d6e63'][i % 4], 0.22, 1.1);
+          for (let i = 0; i < 40; i++) fx(m.tx, m.ty, (Math.random() - 0.5) * 14, 3 + Math.random() * 9, ['#ff9800', '#ffeb3b', '#6d4c41', '#8d6e63'][i % 4], 0.22, 1.1, m.tz + (Math.random() - 0.5) * 5);
           snd.crash(); vib(120);
-          const d = Math.hypot(car.x - m.tx, car.y - m.ty);
+          V3.bump(0.9);
+          const d = Math.hypot(car.x - m.tx, car.y - m.ty, g.t3 ? car.z - m.tz : 0);
           if (d < 7 && !car.crashed) { // paineaalto
             const f = (1 - d / 7), dir = Math.sign(car.x - m.tx) || 1;
             const kx = dir * 7 * f, ky = 8 * f;
             car.vx += kx; car.vy += ky; car.w += -dir * 2.2 * f;
             for (const w of car.wh) { w.vx += kx; w.vy += ky; }
+            if (g.t3) car.vz += (Math.sign(car.z - m.tz) || 1) * 5 * f;
           }
         }
       }
@@ -803,7 +871,7 @@ function updateGame(dt) {
     if (!car.crashed && car.inLava()) {
       car.crashed = true; g.lava = true;
       snd.crash(); vib(300);
-      for (let i = 0; i < 25; i++) R.emit(car.x + (Math.random() - 0.5) * 2, car.y, (Math.random() - 0.5) * 4, 2 + Math.random() * 4, Math.random() < 0.5 ? '#ff9800' : '#ffeb3b', 0.15, 1);
+      for (let i = 0; i < 25; i++) fx(car.x + (Math.random() - 0.5) * 2, car.y, (Math.random() - 0.5) * 4, 2 + Math.random() * 4, Math.random() < 0.5 ? '#ff9800' : '#ffeb3b', 0.15, 1);
     }
     // loppuehdot
     if (car.crashed && g.respawnT <= 0 && !g.lava && haveItem('helmet')) { // turvakypärä pelastaa
@@ -838,8 +906,8 @@ function updateGame(dt) {
 
   // pöly
   for (const w of car.wh) {
-    if (w.contact && (w.slip > 2.5 || (car.speed > 6 && Math.random() < 0.25)) && Math.random() < 0.6) {
-      R.emit(w.x - w.cn.nx * w.r, w.y - w.cn.ny * w.r + 0.05, -car.vx * 0.15 - Math.random(), 0.5 + Math.random() * 1.5, g.stage.colors.dust, 0.1 + Math.random() * 0.12, 0.7);
+    if (w.contact && (w.slip > 2.5 || car.skid > 0.3 || (car.speed > 6 && Math.random() < 0.25)) && Math.random() < 0.6) {
+      fx(w.x - w.cn.nx * w.r, w.y - w.cn.ny * w.r + 0.05, -car.vx * 0.15 - Math.random(), 0.5 + Math.random() * 1.5, g.stage.colors.dust, 0.1 + Math.random() * 0.12, 0.7, g.t3 ? car.z + (Math.random() < 0.5 ? -1 : 1) * car.tw : 0);
     }
   }
   // rakettiliekki
@@ -847,7 +915,7 @@ function updateGame(dt) {
     const c = Math.cos(car.a), sn = Math.sin(car.a);
     for (let i = 0; i < 2; i++) {
       const v = 4 + Math.random() * 3;
-      R.emit(car.x - 2.2 * c - 0.52 * sn, car.y - 2.2 * sn + 0.52 * c, car.vx - c * v, car.vy - sn * v + (Math.random() - 0.5), Math.random() < 0.5 ? '#ff9800' : '#ffeb3b', 0.14, 0.35);
+      fx(car.x - 2.2 * c - 0.52 * sn, car.y - 2.2 * sn + 0.52 * c, car.vx - c * v, car.vy - sn * v + (Math.random() - 0.5), Math.random() < 0.5 ? '#ff9800' : '#ffeb3b', 0.14, 0.35);
     }
   }
   // ääni
@@ -859,7 +927,7 @@ function updateGame(dt) {
   // höyryjuna: savu, puhkutus ja pilli
   if (g.vid === 'juna' && !car.crashed) {
     const c = Math.cos(car.a), sn = Math.sin(car.a);
-    if (Math.random() < (gas ? 0.6 : 0.15)) R.emit(car.x + 1.0 * c - 1.6 * sn, car.y + 1.0 * sn + 1.6 * c, car.vx * 0.5 - 0.5, 3 + Math.random() * 1.5, Math.random() < 0.5 ? '#eeeeee' : '#bdbdbd', 0.22 + Math.random() * 0.15, 1.4);
+    if (Math.random() < (gas ? 0.6 : 0.15)) fx(car.x + 1.0 * c - 1.6 * sn, car.y + 1.0 * sn + 1.6 * c, car.vx * 0.5 - 0.5, 3 + Math.random() * 1.5, Math.random() < 0.5 ? '#eeeeee' : '#bdbdbd', 0.22 + Math.random() * 0.15, 1.4);
     g.chuff = (g.chuff || 0) + Math.abs(dw.om) * dt;
     if (g.chuff > Math.PI / 2) { g.chuff = 0; if (Math.abs(dw.om) > 0.5) snd.chuff(gas ? 1 : 0.4); }
     const mark = Math.floor(g.maxX / 250);
@@ -879,7 +947,7 @@ function unpack(vid, s) {
     for (let i = 0; i < td.wheels.length; i++, k += 3) t.wheels.push({ x: s[k], y: s[k + 1], rot: s[k + 2] });
     return t;
   });
-  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1 };
+  return { x: s[0], y: s[1], a: s[2], wheels, trailers, d: s[k] || 0, done: s[k + 1] === 1, z: s[k + 2] || 0, psi: s[k + 3] || 0, roll: s[k + 4] || 0 };
 }
 const lerpBody = (A, B, t) => ({
   x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, a: A.a + (B.a - A.a) * t,
@@ -900,7 +968,8 @@ function ghostStates() {
       while (i > 0 && b[i].t > rt) i--;
       const A = unpack(p.vehicle, b[i].s), B = unpack(p.vehicle, b[i + 1].s);
       const t = Math.min(1, (rt - b[i].t) / Math.max(1, b[i + 1].t - b[i].t));
-      s = { ...lerpBody(A, B, t), d: B.d, done: B.done, trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
+      const mix = q => A[q] + (B[q] - A[q]) * t;
+      s = { ...lerpBody(A, B, t), d: B.d, done: B.done, z: mix('z'), psi: mix('psi'), roll: mix('roll'), trailers: A.trailers.map((tr, k) => lerpBody(tr, B.trailers[k], t)) };
     }
     out.push({ id, vid: p.vehicle, col: p.color, name: p.name, state: s });
   }
@@ -923,6 +992,7 @@ function updateCamera(dt, target, stage) {
 function hud(g, ghosts) {
   const ctx = R.ctx, W = R.W, H = R.H;
   R.screenTf();
+  if (g.v3) ctx.clearRect(0, 0, W, H); // 3D-kuva on omalla kankaallaan tämän alla
   const sc = Math.max(0.75, Math.min(1.3, Math.min(W, H * 1.8) / 900));
   const pad = 12 * sc;
   ctx.textBaseline = 'middle';
@@ -933,6 +1003,7 @@ function hud(g, ghosts) {
   };
   const coin = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = '#ffd54f'; ctx.fill(); ctx.lineWidth = r * 0.25; ctx.strokeStyle = '#c49000'; ctx.stroke(); };
 
+  if (g.v3) hud3(g, ghosts, sc, pad, txt);
   if (g.car) {
     // polttoaine
     const fx = pad, fy = pad, fw = 170 * sc, fh = 18 * sc;
@@ -1004,9 +1075,18 @@ function hud(g, ghosts) {
   ctx.globalAlpha = 1;
   // syöte
   const now = performance.now();
-  let fy2 = H - pad - (isTouch ? 0 : 0);
+  let fy2 = H - pad;
   ctx.globalAlpha = 0.9;
-  for (const f of S.feed.slice().reverse()) {
+  if (g.v3 && g.car) { // 3D: syöte vasempaan yläkulmaan, ettei se peitä autoa
+    let y = pad + (isTouch ? 130 : 78) * sc;
+    for (const f of S.feed) {
+      const age = (now - f.t) / 1000;
+      if (age > 6) continue;
+      ctx.globalAlpha = Math.min(1, 6 - age);
+      txt(f.text, pad, y, 12, '#eee');
+      y += 17 * sc;
+    }
+  } else for (const f of S.feed.slice().reverse()) {
     const age = (now - f.t) / 1000;
     if (age > 6) continue;
     ctx.globalAlpha = Math.min(1, (6 - age) / 1);
@@ -1019,11 +1099,67 @@ function hud(g, ghosts) {
     txt(`👀 Katsot: ${g.watchName}`, W / 2, H - pad - 34 * sc, 16, '#fff', 'center');
     txt(isTouch ? 'Napauta ruutua vaihtaaksesi pelaajaa' : 'Klikkaa tai ← → vaihtaaksesi pelaajaa', W / 2, H - pad - 14 * sc, 12, '#ccc', 'center');
   }
-  if (OPT.hints && !isTouch && g.car && g.time < 8) txt('→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, H - pad - 40 * sc, 13, '#fff', 'center');
+  if (OPT.hints && !isTouch && g.car && g.time < 8) txt(g.t3 ? '↑ kaasu   ↓ jarru   ← → ohjaus   C kamera   Esc tauko' : '→ / D = kaasu    ← / A = jarru / taakse    Esc = tauko', W / 2, g.t3 ? pad + 66 * sc : H - pad - 40 * sc, 13, '#fff', 'center');
+}
+
+// 3D-tilan lisät: nimet autojen päällä, takana tulijat, nopeus, maastoprofiili ja mutkavaroitus
+function hud3(g, ghosts, sc, pad, txt) {
+  const ctx = R.ctx, W = R.W, H = R.H, car = g.car;
+  let behind = 0;
+  for (const gh of ghosts) {
+    const s = gh.state;
+    if (car && s.x < V3.cam.x + 1) { // jäi kameran taakse
+      if (car.x - s.x < 60 && behind < 3) txt(`▼ ${gh.name} ${fmt(car.x - s.x)} m`, W / 2 + Math.max(-1, Math.min(1, (s.z - car.z) / 6)) * W * 0.14, H - pad - ((isTouch ? 24 : 100) + 16 * behind++) * sc, 12, gh.col, 'center');
+      continue;
+    }
+    const p = V3.project(s.x, s.y + 1.9, s.z);
+    if (!p || p[2] > 160 || (!car && V3.inCar && gh.name === g.watchName)) continue;
+    const near = car && s.x < car.x + 1 ? 0.45 : 1;
+    ctx.globalAlpha = near * Math.min(1, (170 - p[2]) / 40);
+    txt(gh.name, p[0], p[1], Math.max(9, Math.min(17, 260 / p[2])), '#fff', 'center');
+    ctx.globalAlpha = 1;
+  }
+  if (!car) return;
+  // maastoprofiili sivulta: mäet, hypyt ja oman auton asento
+  const race = g.settings.mode === 'race', tch = isTouch;
+  const w = tch ? 176 * sc : Math.min(250 * sc, W * 0.27), h = (tch ? 50 : 62) * sc, x = tch ? pad : W / 2 - w / 2, y = tch ? pad + 64 * sc : H - pad - h - (race ? 22 * sc : 0);
+  const x0 = -9, S = w / 58, mid = y + h * 0.56, T = g.T, X = d => x + (d - x0) * S, Y = v => mid - (v - car.y) * S;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 9 * sc) : ctx.rect(x, y, w, h);
+  ctx.fillStyle = 'rgba(8,14,22,0.55)'; ctx.fill(); ctx.clip();
+  ctx.beginPath(); ctx.moveTo(x, y + h + 4);
+  for (let d = x0; d <= x0 + 59; d += 0.5) ctx.lineTo(X(d), Y(T.height(car.x + d)));
+  ctx.lineTo(x + w, y + h + 4); ctx.closePath();
+  ctx.fillStyle = g.stage.colors.top; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+  if (g.stage.pits) { ctx.fillStyle = '#ff7a1a'; for (const p of T.pitsIn(car.x + x0, car.x + x0 + 60)) { const yl = Y(p.level); ctx.fillRect(X(p.a - car.x), yl, (p.b - p.a) * S, y + h - yl); } }
+  for (const f of g.P.fuel) if (!f.taken && Math.abs(f.x - car.x - 20) < 32) { ctx.fillStyle = '#ff5a4a'; ctx.fillRect(X(f.x - car.x) - 2.5 * sc, Y(f.y) - 6 * sc, 5 * sc, 7 * sc); }
+  const K = S * 2.1; // auto piirretään suurennettuna, jotta asento näkyy
+  ctx.setTransform(R.dpr * K, 0, 0, -R.dpr * K, R.dpr * (X(0) - car.x * K), R.dpr * (Y(car.y) - 0.55 * K + car.y * K));
+  drawVehicle(ctx, g.vid, g.col, { x: car.x, y: car.y, a: car.a, wheels: car.wh }, 1);
+  ctx.restore(); R.screenTf();
+  // nopeus vasemmalla ja seuraava mutka oikealla puolella
+  const vx = tch ? x + w + 10 * sc : x - 10 * sc, al = tch ? 'left' : 'right';
+  txt(`${Math.round(car.speed * 3.6)}`, vx, y + h * 0.42, 27, '#fff', al);
+  txt('km/h', vx, y + h * 0.42 + 20 * sc, 11, '#cfd8dc', al);
+  const look = Math.max(18, Math.min(60, car.vx * 1.5));
+  let k = 0;
+  for (let d = look * 0.5; d <= look * 1.3; d += 5) k += T.curv(car.x + d);
+  k /= Math.max(1, Math.floor((look * 0.8) / 5) + 1);
+  const sev = Math.abs(k) * Math.sqrt(T.curveL), lat = Math.abs(k) * car.vx * car.vx / Math.max(1, car.mu * car.g);
+  if (sev > 0.0035) txt(k > 0 ? '↱' : '↰', tch ? W / 2 : x + w + 12 * sc, tch ? pad + 74 * sc : y + h * 0.45, 20 + Math.min(18, sev * 1100), lat > 1 ? '#ff5252' : lat > 0.6 ? '#ffb300' : '#ffffff', tch ? 'center' : 'left');
 }
 
 // ---------------- pääsilmukka ----------------
 let last = performance.now();
+// Piirtovirhe ei saa pysäyttää peliä: toistuvassa viassa siirrytään sivukuvaan
+let bad3 = 0;
+function draw3(world, dt) {
+  try { V3.draw(world, dt); bad3 = 0; } catch (e) {
+    console.error(e);
+    if (++bad3 > 5) { V3.ok = false; if (S.game) S.game.v3 = false; $('#btn-cam').classList.add('hidden'); addFeed('3D-kuvassa oli vika – näytetään sivukuva'); }
+  }
+}
+const show3d = on => { if (S.shown3d !== on) { S.shown3d = on; $('#game3d').classList.toggle('hidden', !on); } };
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -1043,21 +1179,45 @@ function frame(now) {
       }
       g.P.gen(R.cam.x + 60);
     }
-    updateCamera(dt, target, g.stage);
     const car = g.car;
-    R.draw({
+    show3d(g.v3);
+    if (!g.v3) updateCamera(dt, target, g.stage);
+    const world = {
       T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
-      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })) } } : null,
+      me: car ? { vid: g.vid, col: g.col, state: { x: car.x, y: car.y, a: car.a, wheels: car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0 },
+        speed: car.speed, steer: car.st || 0, crashed: car.crashed || g.done } : null,
       ghosts,
-    }, dt);
+    };
+    if (g.v3) {
+      if (!car) { // katsoja seuraa valittua pelaajaa
+        world.follow = ghosts.find(gh => gh.name === g.watchName) || null;
+        if (world.follow) {
+          if (g.lastFollow !== world.follow.id) { g.lastFollow = world.follow.id; V3.cut(); }
+          g.watchV = (g.watchV || 0) + (Math.min(60, Math.abs(target?.vx || 0)) - (g.watchV || 0)) * Math.min(1, dt * 3);
+          world.follow.speed = g.watchV;
+          g.P.gen(world.follow.state.x + 200);
+        }
+        world.fly = 10;
+      } else g.P.gen(car.x + 200);
+      draw3(world, dt);
+    } else R.draw(world, dt);
     if (S.screen === 'game') hud(g, ghosts);
+    else if (g.v3) R.wipe();
   } else {
     snd.engine(false, 0, 0);
     // taustanäkymä valikoissa
     const stId = S.lobby?.settings.stage || 'niitty';
-    if (!S.demo || S.demo.id !== stId) S.demo = { id: stId, T: new Terrain(stId, 4242), t: 0 };
+    const v3 = V3.ok && OPT.gfx !== 'low' && S.lobby?.settings.view !== '2d';
+    if (!S.demo || S.demo.id !== stId || S.demo.v3 !== v3) S.demo = { id: stId, v3, T: v3 ? new Terrain3(stId, 4242) : new Terrain(stId, 4242), t: 0 };
     const d = S.demo;
     d.t += dt;
+    show3d(v3);
+    if (v3) { // valikoiden takana lennetään 3D-rataa pitkin
+      R.wipe();
+      draw3({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [], fly: 20 + d.t * 9 }, dt);
+      requestAnimationFrame(frame);
+      return;
+    }
     const x = 20 + d.t * 4;
     R.cam.s = R.baseScale(STAGES[stId]) * 0.8;
     R.cam.x = x; R.cam.y += ((d.T.height(x) + 5) - R.cam.y) * Math.min(1, dt * 2);

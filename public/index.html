@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<canvas id="game3d" class="hidden"></canvas>
 <canvas id="game"></canvas>
 <div id="update" class="hidden">🔄 Peliin on tullut päivitys – napauta tästä päivittääksesi</div>
 <div id="rotate"><div>📱 ↻</div>Käännä puhelin vaakatasoon</div>
@@ -45,6 +46,7 @@
     <div class="panel">
       <h3>Asetukset</h3>
       <label>Kenttä<select id="set-stage"></select></label>
+      <label>Ajotila<select id="set-view"></select></label>
       <label>Pelimuoto<select id="set-mode"></select></label>
       <label id="lbl-len">Kisan pituus<select id="set-len"></select></label>
       <label>Päivitykset<select id="set-upg"></select></label>
@@ -104,6 +106,8 @@
 
 <div id="hud-ui" class="hidden">
   <button id="btn-pause" aria-label="Tauko">❚❚</button>
+  <button id="btn-cam" class="hidden" aria-label="Vaihda kameraa" title="Kamera: takaa / ohjaamosta (C)">🎥</button>
+  <div id="steer-pad" aria-label="Ohjaus"><b>◀</b><i id="steer-knob"></i><b>▶</b></div>
   <div id="pedal-brake" class="pedal brake"><span>JARRU</span></div>
   <div id="pedal-gas" class="pedal gas"><span>KAASU</span></div>
   <button id="btn-nitro" class="nitro hidden">🔥 N₂O<small id="nitro-n">×0</small></button>
@@ -192,6 +196,12 @@
         <label class="tog"><input type="checkbox" id="opt-hints"> Näytä ohjeet ruudulla</label>
         <label>Polkimien koko
           <select id="opt-pedal"><option value="s">Pieni</option><option value="m">Normaali</option><option value="l">Iso</option></select>
+        </label>
+        <label>Ohjausapu (3D)
+          <select id="opt-assist"><option value="1">Vahva – auto seuraa tietä, sinä väistät</option><option value="0.5">Normaali</option><option value="0">Pois – ohjaat mutkat itse</option></select>
+        </label>
+        <label>Kamera (3D)
+          <select id="opt-cam"><option value="chase">Takaa (kolmas persoona)</option><option value="fp">Ohjaamosta (ensimmäinen persoona)</option></select>
         </label>
         <label>Grafiikka
           <select id="opt-gfx"><option value="high">Tarkka</option><option value="low">Kevyt (vanhemmat puhelimet)</option></select>
