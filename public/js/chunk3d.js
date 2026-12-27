@@ -97,7 +97,7 @@ export class ChunkBuilder {
     for (const o of st.obst ? T.obstsIn(s0, s1) : []) {
       if (!inC(o.c)) continue;
       if (o.type === 'bog') {
-        const lv = Math.min(T.h0(o.a), T.h0(o.b)) - 0.18, zz = [-W - 2, -W / 2, 0, W / 2, W + 2];
+        const lv = Math.min(T.h0(o.a), T.h0(o.b)) - 0.1, zz = [-W - 2, -W / 2, 0, W / 2, W + 2];
         for (let i = 0; i < 4; i++) f.quad(rel(o.a - 0.3, lv, zz[i]), rel(o.b + 0.3, lv, zz[i]), rel(o.b + 0.3, lv, zz[i + 1]), rel(o.a - 0.3, lv, zz[i + 1]), '#46552a', WATER);
         if (o.bridge) { const a = o.a - 0.6, b = o.b + 0.6, pa = this.P(a, o.zb), pb = this.P(b, o.zb); g.at(pa[0] - org.x, 0, pa[1] - org.z, Math.atan2(pb[1] - pa[1], pb[0] - pa[0])); bridgeGeo(g, Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), T.h0(a) + 0.14 - org.y, T.h0(b) + 0.14 - org.y, o.hwb); g.m = null; }
         for (const e of [o.a - 0.4, o.b + 0.4]) for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const z = s * (R + 0.4 + i * 1.1); place(e, z, this.groundY(e, z)); decoGeo(g, 'reed', 0.1, (i * 0.31 + e) % 1, C, i); }

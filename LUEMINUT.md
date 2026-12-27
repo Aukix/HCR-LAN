@@ -88,7 +88,9 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   tai bensa loppuu. Kun kaikki muut ovat ulkona (kaatuneet, bensa loppu tai
   poistuneet), kierros päättyy myös viimeiseltä. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
-  tarkistuspisteelle.
+  tarkistuspisteelle. Kolmannen epäonnistumisen jälkeen este ohitetaan.
+- **Viritä autoa**: alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
+  vaativat päivityksiä.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa jarru kallistaa eteenpäin.
   **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. Pohjassa pidetty kaasu ei keuli eikä kaada autoa,
   vaan pitää sen suorassa.

@@ -1,5 +1,5 @@
 // Maasto, kerättävät esineet ja ajoneuvofysiikka.
-import { STAGES } from '../shared/data.js';
+import { STAGES, AIR_GRAVITY } from '../shared/data.js';
 
 export function hash32(i, seed) {
   let h = Math.imul(i ^ 0x27d4eb2d, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
@@ -32,6 +32,10 @@ export function lateHard(x) {
 }
 
 export const OBST_SEG = 28, BOG_DRAG = 4.5;
+// Suonsilmän syvyys kohdassa x: loiva painanne, jonka poistumisreuna on loivempi – auto vajoaa ja nousee pehmeästi eikä pomppaa
+export const bogDip = (o, x) => o.h * 0.6 * Math.min(smooth01((x - o.a) / (o.w * 0.4)), smooth01((o.b - x) / (o.w * 0.6)));
+// Pitkospuiden korkeus maasta: päät viistottu
+export const plankUp = (o, x) => 0.12 * smooth01(Math.min(x - o.a + 0.6, o.b + 0.6 - x) / 1.2);
 
 export class Terrain {
   constructor(stageId, seed) {
@@ -162,8 +166,7 @@ export class Terrain {
         return (au < 1 ? -o.h * (1 - u * u) : 0) + o.rim * Math.exp(-(((au - 1) / 0.28) ** 2));
       case 'bog': {
         if (o.bridge) return null; // silta käsitellään raw():ssa
-        const e = Math.min(x - o.a, o.b - x);
-        return e > 0 ? -o.h * smooth01(e / 1.4) : 0;
+        return -bogDip(o, x);
       }
     }
     return 0;
@@ -182,7 +185,7 @@ export class Terrain {
         if (o.type === 'bog' && o.bridge) {
           if (x >= o.a - 0.6 && x <= o.b + 0.6) {
             const ya = this.raw0(o.a - 0.6), yb = this.raw0(o.b + 0.6), t = (x - (o.a - 0.6)) / (o.w + 1.2);
-            h = Math.max(h, ya + (yb - ya) * t + 0.12);
+            h = Math.max(h, ya + (yb - ya) * t + plankUp(o, x));
           }
         } else h += this.obstH(x, o, h);
       }
@@ -322,6 +325,8 @@ export class Car {
     this.def = def; this.p = params; this.T = terrain;
     const st = terrain.stage;
     this.g = st.gravity;
+    this.airG = st.airG ?? AIR_GRAVITY;
+    this.fresh = 0; this.airOn = 0;
     this.gScale = Math.min(1, this.g / 9.81);
     this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
     this.drag = st.drag || 0;
@@ -401,10 +406,11 @@ export class Car {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
-    // painettiinko kaasu vasta ilmassa?
-    if (!(air > 0) || (this.airTime || 0) < 0.03) this.fresh = false;
-    if (air > 0 && !this.airOn && (this.airTime || 0) > 0.06) this.fresh = true;
-    this.airOn = air > 0;
+    // painettiinko kaasu (1) tai jarru (-1) vasta ilmassa?
+    const dir = Math.sign(air), t = this.airTime || 0;
+    if (dir !== this.fresh || t < 0.03) this.fresh = 0;
+    if (dir && dir !== this.airOn && t > 0.06) this.fresh = dir;
+    this.airOn = dir;
     this.nose(gas > 0 || air > 0);
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
@@ -424,7 +430,7 @@ export class Car {
     if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
     const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
     this.pull = 1 - WHEELIE.cut * clamp((rel - 0.08) / 0.35, 0, 1);
-    if (rel + this.w * 0.35 > -0.05) this.lift = !this.fresh ? 0 : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
+    if (rel + this.w * 0.35 > -0.05) this.lift = this.fresh !== 1 ? 0 : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
     this.calm = rel > 0.05 && this.w > 0 ? (1 - this.lift) * WHEELIE.damp : 0; // keulan nousu vaimenee matalalla
   }
   applyImp(jx, jy, rx, ry) {
@@ -454,7 +460,8 @@ export class Car {
     if (T.is3d) { T.lz = this.z || 0; T.tw = this.tw || 0; } // 3D: maasto luetaan auton omalta kaistalta
     const c = Math.cos(this.a), s = Math.sin(this.a);
     const ux = s, uy = -c, nx = c, ny = s;
-    let fx = this.ex[0] + this.push[0], fy = -this.m * this.g + this.ex[1] + this.push[1], tq = this.ex[2];
+    const grav = this.g * (this.grounded || this.hullContact ? 1 : this.airG);
+    let fx = this.ex[0] + this.push[0], fy = -this.m * grav + this.ex[1] + this.push[1], tq = this.ex[2];
     const lo = p.susLen - p.travel, hi = p.susLen + p.travel * 0.35;
     for (const w of this.wh) {
       const rax = w.ax * c - w.ay * s, ray = w.ax * s + w.ay * c;
@@ -467,7 +474,7 @@ export class Car {
       else if (sl > hi) Fs += -w.kp * 0.25 * (sl - hi) - w.cp * 0.5 * vs;
       const Fe = -(w.kp * el + w.cp * ve);
       const Fx = ux * Fs + nx * Fe, Fy = uy * Fs + ny * Fe;
-      w.fx = Fx; w.fy = Fy - w.m * this.g;
+      w.fx = Fx; w.fy = Fy - w.m * grav;
       fx -= Fx; fy -= Fy;
       tq -= rax * Fy - ray * Fx;
       // moottori
@@ -496,7 +503,10 @@ export class Car {
       let k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
       if (dir > 0) k *= this.lift;
       const roof = this.cab && this.hullContact && c < 0.35;
-      const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake), lim = roof ? 3 : p.airMax * AIR.lim;
+      // lennot ovat lyhyempiä isommalla painovoimalla: tahallinen voltti kääntyy vastaavasti ripeämmin
+      // ja pohjassa pidetty kaasu ehtii nostaa alas painuneen nokan ennen laskeutumista
+      const boost = this.airG > 1 ? this.airG ** (this.fresh === dir ? (dir > 0 ? 1.6 : 0.9) : dir > 0 ? 1 : 0) : 1;
+      const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake) * boost, lim = roof ? 3 : p.airMax * AIR.lim * (this.fresh === dir && boost > 1 ? (dir > 0 ? 1.6 : 1.35) : 1);
       if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;

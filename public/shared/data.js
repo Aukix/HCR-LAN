@@ -1,5 +1,9 @@
 // Jaettu data: käytetään sekä selaimessa että palvelimella.
 
+// Painovoiman kerroin ilmassa: isompi = matalammat ja lyhyemmät hypyt. Maassa painovoima on kentän oma, joten mäet nousevat
+// kuten ennen. Kenttä voi ohittaa tämän omalla airG-arvollaan (Kuu: 1 = aitoa leijuntaa).
+export const AIR_GRAVITY = 2;
+
 export const STAGES = {
   niitty: {
     name: 'Niitty', desc: 'Vihreitä kumpuja – hyvä aloituskenttä.',
@@ -38,7 +42,7 @@ export const STAGES = {
     deco: 'pine', zoom: 1, sun: false,
   },
   vuoristo: {
-    name: 'Vuoristo', desc: 'Jyrkkiä nousuja kohti huippua.',
+    name: 'Vuoristo', desc: 'Jyrkkiä nousuja kohti huippua. Vakioauto ei jaksa kaikista: viritä moottoria ja renkaita.',
     coinMul: 1.5,
     gravity: 9.81, grip: 1.05, trend: 0.05,
     late: 0.55, // jo valmiiksi jyrkkä: vaikeutuu loivemmin
@@ -53,7 +57,7 @@ export const STAGES = {
   },
   kuu: {
     name: 'Kuu', desc: 'Matala painovoima – lennä pitkälle!',
-    gravity: 3.0, grip: 0.9, trend: 0.0,
+    gravity: 3.0, airG: 1, grip: 0.9, trend: 0.0,
     obst: { rock: 0.22, crater: 0.22 },
     octaves: [
       { wl: 90, a: 7, g: 0.005, max: 30 },
@@ -100,12 +104,12 @@ export const STAGES = {
     deco: 'rock', zoom: 0.9, sun: true,
   },
   tulivuori: {
-    name: 'Tulivuori', desc: 'Laavakuoppia – hyppää yli tai palat!',
+    name: 'Tulivuori', desc: 'Laavakuoppia – hyppää yli tai palat! Kaukana kuopat levenevät: viritä autoa.',
     coinMul: 1.5,
     gravity: 9.81, grip: 1.0, trend: 0.0,
     obst: { rock: 0.22 },
     octaves: [{ wl: 60, a: 4, g: 0.004, max: 14 }, { wl: 20, a: 1.5, g: 0.002, max: 4 }],
-    pits: { start: 110, every: 115, kick: 10, kickH: 1.8, depth: 5, w0: 5, wInc: 0.003, wMax: 12 },
+    pits: { start: 110, every: 115, kick: 10, kickH: 1.8, depth: 5, w0: 3.6, wInc: 0.0028, wMax: 10.5 },
     colors: { sky: ['#2a0808', '#d1542a'], far: '#4a1f1a', mid: '#2e1a17', ground: '#3a2a26', groundDark: '#140d0c', top: '#5a4038', topDark: '#2a1d1a', stone: '#6a4a40', dust: '#777777' },
     deco: 'rock', zoom: 0.95,
   },

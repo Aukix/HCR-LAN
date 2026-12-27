@@ -354,7 +354,7 @@ export class Renderer {
           break;
         }
         case 'bog': {
-          const lv = Math.min(gy(o.a), gy(o.b)) - 0.18;
+          const lv = Math.min(gy(o.a), gy(o.b)) - 0.1;
           if (!o.bridge) {
           ctx.beginPath(); ctx.moveTo(o.a - 0.3, lv);
           for (let x = o.a - 0.3; x <= o.b + 0.3; x += 0.25) ctx.lineTo(x, Math.min(lv, T.height(x) + 0.02));

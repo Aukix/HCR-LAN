@@ -1,6 +1,7 @@
 // 3D-rata: sama pituussuuntainen fysiikka kuin 2D-pelissä (world.js), mutta tiellä on leveys, mutkat ja reunat.
 // Koordinaatit: x = matka tien keskilinjaa pitkin, y = korkeus, z = sivusuunta (oikea +).
-import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG } from './world.js';
+import { AIR_GRAVITY } from '../shared/data.js';
+import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG, bogDip, plankUp } from './world.js';
 
 const DS = 1; // keskilinjan laskentaväli (m)
 
@@ -139,10 +140,9 @@ export class Terrain3 extends Terrain {
         if (x < o.a - 0.6 || x > o.b + 0.6) return 0;
         if (o.bridge && Math.abs(z - o.zb) < o.hwb) {
           const ya = this.h0(o.a - 0.6), yb = this.h0(o.b + 0.6), t = (x - (o.a - 0.6)) / (o.w + 1.2);
-          return Math.max(0, ya + (yb - ya) * t + 0.12 - this.h0(x));
+          return Math.max(0, ya + (yb - ya) * t + plankUp(o, x) - this.h0(x));
         }
-        const e = Math.min(x - o.a, o.b - x);
-        return e > 0 ? -o.h * smooth01(e / 1.4) : 0;
+        return -bogDip(o, x);
       }
     }
     return 0;
@@ -333,7 +333,7 @@ const slopeA = (T, x) => Math.atan((T.h0(x + 1.2) - T.h0(x - 1.2)) / 2.4);
 export function advance(T, s, dt, rest) {
   const move = (b, vy, va, r, air) => {
     const nx = b.x + s.vx * dt, g0 = T.h0(b.x), g1 = T.h0(nx), k = air ? Math.max(0, Math.min(1, (b.y - g0 - r - 0.3) / 0.7)) : 0;
-    const ny = (g1 + b.y - g0) * (1 - k) + (k ? Math.max(g1 + r * 0.9, b.y + vy * dt - 0.5 * T.stage.gravity * dt * dt) * k : 0);
+    const ny = (g1 + b.y - g0) * (1 - k) + (k ? Math.max(g1 + r * 0.9, b.y + vy * dt - 0.5 * T.stage.gravity * (T.stage.airG ?? AIR_GRAVITY) * dt * dt) * k : 0);
     const da = (slopeA(T, nx) - slopeA(T, b.x)) * (1 - k) + va * dt * k, c = Math.cos(da), q = Math.sin(da);
     for (const w of b.wheels) { const x = w.x - b.x, y = w.y - b.y; w.x = nx + x * c - y * q; w.y = ny + x * q + y * c; }
     b.x = nx; b.y = ny; b.a += da;

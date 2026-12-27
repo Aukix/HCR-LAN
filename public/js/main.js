@@ -862,11 +862,17 @@ function respawn() {
     car.place(g.reviveX); g.reviveX = null; if (g.t3) { resetLateral(car, car.z * 0.6); g.pairs.clear(); g.safeT = 1.6; V3.cut(); } g.combo = 1; g.airT = 0; g.airRot = 0;
     return;
   }
-  const cp = Math.max(0, Math.floor((car.x - 5) / 100) * 100);
-  car.place(g.T.safeX(cp + 3));
+  let cp = Math.max(0, Math.floor((car.x - 5) / 100) * 100), skip = false;
+  // Kisassa liian vaikea este ei saa jäädä loputtomaksi: kolmannen epäonnistumisen jälkeen jatketaan seuraavalta pisteeltä
+  if (g.failCp !== cp) { g.failCp = cp; g.fails = 0; }
+  g.fails += g.fuel <= 0 ? 2 : 1; // mäkeen jääminen vie koko tankin, joten se lasketaan kahdeksi
+  if (g.fails >= 3 && cp + 120 < g.settings.raceLen) { cp += 100; skip = true; g.failCp = null; }
+  let x = cp + 3;
+  if (skip) while (g.T.safeX(x) < x && x < cp + 90) x += 2; // aina esteen taakse, ei sen eteen
+  car.place(g.T.safeX(x));
   if (g.t3) { resetLateral(car); g.pairs.clear(); g.safeT = 1.6; V3.cut(); }
   g.fuel = 1; g.combo = 1; g.airT = 0; g.airRot = 0; g.noFuelT = 0;
-  toast('Takaisin tarkistuspisteelle', '#fff', 1.2);
+  toast(skip ? 'Este ohitettu – viritetty auto pääsisi yli!' : 'Takaisin tarkistuspisteelle', skip ? '#ffd54f' : '#fff', skip ? 2.2 : 1.2);
 }
 
 // ---------- autojen törmäykset (3D) ----------
@@ -1001,7 +1007,7 @@ function updateGame(dt, ghosts = []) {
     if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
       // vinkki: pohjassa pidetty kaasu ei tee volttia (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
-      if (g.airT > 0.9 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
+      if (g.airT > 0.6 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
         g.tipped = true; localStorage.setItem('mm_fliptips', ++S.flipTips);
         toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen' : 'Voltti: päästä kaasu ja paina uudelleen', '#80d8ff', 2.2);
       }
@@ -1020,7 +1026,7 @@ function updateGame(dt, ghosts = []) {
           if (flips >= 3 || g.combo >= 6) send({ t: 'ev', text: `${name}! Kerroin x${g.combo}` });
           g.comboT = COMBO_TIME;
         }
-        if (g.airT > 1.5) {
+        if (g.airT > (car.airG > 1 ? 1.1 : 1.5)) {
           const bonus = Math.round(g.airT * 10) * 2;
           addCoins(bonus);
           toast(`Ilmalento ${g.airT.toFixed(1)} s +${bonus}`, '#80d8ff', 1.6);
