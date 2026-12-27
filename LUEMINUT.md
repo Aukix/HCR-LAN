@@ -13,6 +13,18 @@ Oma mäkiajopeli kavereiden kanssa pelattavaksi kotiverkossa (LAN). Pelataan puh
 
 Palvelin sammuu, kun suljet mustan ikkunan (tai painat Ctrl+C).
 
+### Automaattiset päivitykset
+
+Pelikone tarkistaa parin minuutin välein, onko GitHubin `main`-haarassa uusi versio, ja asentaa sen itse:
+
+- Uusi versio testikäynnistetään ensin sivussa. Jos se ei toimi, vanha jää käyttöön.
+- Käynnissä olevaa kierrosta ei katkaista: päivitys otetaan käyttöön kierroksen jälkeen.
+- Puhelimet lataavat uuden version ja liittyvät takaisin itsestään.
+- Rahat, autot ja ennätykset (`data`-kansio) säilyvät. Edellinen versio on tallessa kansiossa `data/edellinen`.
+- Omat muutokset pelin tiedostoihin korvautuvat. Git-kopiossa päivitys tehdään vain, jos muutoksia ei ole.
+
+Pois päältä: luo tyhjä tiedosto `data/ei-paivityksia.txt`. Ilman nettiä peli toimii aivan normaalisti.
+
 ### Jos puhelin ei saa yhteyttä
 
 Windowsin palomuuri voi estää yhteyden. Kun palvelin käynnistyy ensimmäisen kerran,
@@ -77,7 +89,9 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   poistuneet), kierros päättyy myös viimeiseltä. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle.
-- Kerää **kolikoita** ja **bensakanistereita**. Ilmassa kaasu kallistaa taaksepäin ja jarru eteenpäin.
+- Kerää **kolikoita** ja **bensakanistereita**. Ilmassa jarru kallistaa eteenpäin.
+  **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. Pohjassa pidetty kaasu ei keuli eikä kaada autoa,
+  vaan pitää sen suorassa.
 - **Umpihytti suojaa** 🛡: linja-autossa, retkeilyautossa, ralli-, poliisi-, palo- ja urheiluautossa, monsteriautossa, rekassa,
   traktorissa ja höyryjunassa katolleen päätyminen ei ole kolari. Käännä auto pyörilleen kaasulla tai jarrulla 6 sekunnissa.
   Avoimissa ajoneuvoissa pää on yhä suojattava.
@@ -119,7 +133,9 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
 
 ## Tiedostot
 
-- `server.js` – palvelin (HTTP/HTTPS + WebSocket samassa portissa, ei ulkoisia riippuvuuksia)
+- `server.js` – käynnistin: pitää palvelimen päällä ja käynnistää sen uudelleen päivityksen jälkeen
+- `update.js` – automaattinen päivitys GitHubista
+- `game-server.js` – palvelin (HTTP/HTTPS + WebSocket samassa portissa, ei ulkoisia riippuvuuksia)
 - `cert.js` – https-varmenteen teko (tallentuu tiedostoon `data/cert.json`)
 - `public/` – itse peli (HTML5 canvas)
   - `shared/data.js` – kentät, ajoneuvot ja päivitykset (näitä on helppo säätää)

@@ -304,8 +304,9 @@ const SUB_HZ = 600;
 // Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
 export const AIR = { gas: 1.3, brake: 1.2, lim: 1.0, wheel: 0.35, r0: 0.05, r1: 0.12 };
 // Keulimisen hillintä: ground = vääntöreaktion osuus maassa kaasulla, cut = vedon kevennys keulan noustessa,
-// h0/h1 = korkeus (m), jossa kaasun ilmaohjaus alkaa / on täysi – pikkupompuissa nokka ei nouse, isoissa hypyissä voltit ennallaan
-export const WHEELIE = { ground: 0.4, cut: 0.7, h0: 0.5, h1: 1.6, damp: 6 };
+// h0/h1 = korkeus (m), jossa kaasun ilmaohjaus alkaa / on täysi. Pohjassa pidetty kaasu ei ole volttikäsky: se vain nostaa
+// nokan maan suuntaiseksi. Ilmassa uudelleen painettu kaasu kääntää autoa = voltti.
+export const WHEELIE = { ground: 0.25, cut: 0.85, h0: 0.5, h1: 1.6, damp: 7 };
 const PERP_W = 230; // jousituksen sivuttaistuen jäykkyys (rad/s)
 const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytkin
 
@@ -400,6 +401,10 @@ export class Car {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
+    // painettiinko kaasu vasta ilmassa?
+    if (!(air > 0) || (this.airTime || 0) < 0.03) this.fresh = false;
+    if (air > 0 && !this.airOn && (this.airTime || 0) > 0.06) this.fresh = true;
+    this.airOn = air > 0;
     this.nose(gas > 0 || air > 0);
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
@@ -418,8 +423,8 @@ export class Car {
     for (const w of this.wh) { if (w.ax > f.ax) f = w; if (w.ax < r.ax) r = w; low = Math.min(low, w.y - w.r - this.T.height(w.x)); }
     if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
     const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
-    this.pull = 1 - WHEELIE.cut * clamp((rel - 0.14) / 0.4, 0, 1);
-    if (rel + this.w * 0.35 > -0.05) this.lift = clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
+    this.pull = 1 - WHEELIE.cut * clamp((rel - 0.08) / 0.35, 0, 1);
+    if (rel + this.w * 0.35 > -0.05) this.lift = !this.fresh ? 0 : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
     this.calm = rel > 0.05 && this.w > 0 ? (1 - this.lift) * WHEELIE.damp : 0; // keulan nousu vaimenee matalalla
   }
   applyImp(jx, jy, rx, ry) {

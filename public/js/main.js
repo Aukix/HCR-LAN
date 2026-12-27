@@ -25,7 +25,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const S = {
   ws: null, id: null, profile: null, lobby: null, screen: 'join', game: null,
   ghostBuf: new Map(), parts: new Map(), lastStart: null, garageSel: null,
-  wantColor: localStorage.getItem('mm_color') || null, demo: null, feed: [],
+  wantColor: localStorage.getItem('mm_color') || null, demo: null, feed: [], flipTips: Number(localStorage.getItem('mm_fliptips')) || 0,
 };
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 if (isTouch) { V3.lift = 1.3; V3.touch = true; if (V3.ok) V3.resize(); } // puhelimessa auto ylemmäs, polkimien välistä näkyviin
@@ -1000,10 +1000,16 @@ function updateGame(dt, ghosts = []) {
     // ilmalennot, voltit ja kerroin
     if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
+      // vinkki: pohjassa pidetty kaasu ei tee volttia (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
+      if (g.airT > 0.9 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
+        g.tipped = true; localStorage.setItem('mm_fliptips', ++S.flipTips);
+        toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen' : 'Voltti: päästä kaasu ja paina uudelleen', '#80d8ff', 2.2);
+      }
     } else {
       if (g.airT > 0.3 && !car.crashed) {
         const flips = Math.floor((Math.abs(g.airRot) + 0.7) / TAU);
         if (flips > 0) {
+          if (S.flipTips < 3) localStorage.setItem('mm_fliptips', S.flipTips = 3); // osaa jo
           let gain = 0;
           for (let i = 0; i < flips; i++) { gain += FLIP_BASE * g.combo; g.combo = Math.min(COMBO_MAX, g.combo + 1); }
           addCoins(gain);
