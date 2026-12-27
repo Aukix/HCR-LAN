@@ -166,7 +166,7 @@ export class Terrain3 extends Terrain {
     for (let n = 0; n < 12; n++) {
       const o = this.obstsIn(x - 8, x + 12).find(p => x > p.c - p.w / 2 - 6 && x < p.c + p.w / 2 + 3);
       const y = o ? o.c - o.w / 2 - 6.5 : x;
-      const pit = this.pitAt(y) || this.pitAt(y + 6), rp = this.rampAt(y) || this.rampAt(y + 4);
+      const pit = this.pitAt(y) || this.pitAt(y + 6) || this.pitAt(y - 7), rp = this.rampAt(y) || this.rampAt(y + 4) || this.rampAt(y - 7);
       const nx = pit ? pit.a - pit.kick - 6 : rp ? rp.p - 5 : y;
       if (nx === x) break;
       x = nx;
@@ -208,6 +208,7 @@ export function initLateral(car, dims, z = 0) {
 }
 export function resetLateral(car, z = 0) {
   car.z = z; car.vz = 0; car.psi = 0; car.roll = 0; car.st = 0; car.latA = 0; car.skid = 0; car.wallHit = 0; car.loose = 0;
+  for (const t of car.trailers) { t.z = z; t.tw = car.tw; }
 }
 function scaleSpeed(car, f) {
   for (const b of [car, ...car.trailers]) { b.vx *= f; for (const w of b.wh) { w.vx *= f; w.om *= f; } }
@@ -255,6 +256,9 @@ export function stepLateral(car, dt, steer, assist) {
       scaleSpeed(car, 1 - 0.5 * h);
     }
   }
+  // vaunut seuraavat veturin kaistaa, joten ne väistävät samat esteet
+  let lead = car.z;
+  for (const t of car.trailers) { t.z += (lead - t.z) * Math.min(1, (Math.abs(car.vx) * dt) / 2.4); lead = t.z; }
   car.skid += (skid - car.skid) * Math.min(1, dt * 10);
   // kallistus: toinen puoli kiven päällä tai mutkassa
   let roll = 0;

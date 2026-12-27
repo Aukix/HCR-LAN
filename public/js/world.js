@@ -91,10 +91,11 @@ export class Terrain {
   }
   // Turvallinen uudelleensyntymäkohta (ei hyppyrin tai kuopan päällä)
   safeX(x) {
-    if (this.stage.obst) { const o = this.obstAt(x) || this.obstAt(x + 3) || this.obstAt(x + 6); if (o) x = o.c - o.w / 2 - 5; }
-    const pit = this.pitAt(x) || this.pitAt(x + 6);
+    if (this.stage.obst) { const o = this.obstAt(x) || this.obstAt(x - 2) || this.obstAt(x + 3) || this.obstAt(x + 6); if (o) x = o.c - o.w / 2 - 5; }
+    // myös takana: pitkän auton perä ei saa jäädä hyppyrin tai kuopan päälle
+    const pit = this.pitAt(x) || this.pitAt(x + 6) || this.pitAt(x - 7);
     if (pit) return pit.a - pit.kick - 6;
-    const rp = this.rampAt(x) || this.rampAt(x + 4);
+    const rp = this.rampAt(x) || this.rampAt(x + 4) || this.rampAt(x - 7);
     if (rp) return rp.p - 5;
     return x;
   }
@@ -334,7 +335,7 @@ export class Car {
       };
     });
     this.tmp = { d: 0, nx: 0, ny: 1 };
-    this.ex = [0, 0, 0];
+    this.ex = [0, 0, 0]; this.push = [0, 0]; // ex: vaunujen kytkimet, push: ilokaasu
     this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
     this.place(x);
   }
@@ -427,7 +428,7 @@ export class Car {
     if (T.is3d) { T.lz = this.z || 0; T.tw = this.tw || 0; } // 3D: maasto luetaan auton omalta kaistalta
     const c = Math.cos(this.a), s = Math.sin(this.a);
     const ux = s, uy = -c, nx = c, ny = s;
-    let fx = this.ex[0], fy = -this.m * this.g + this.ex[1], tq = this.ex[2];
+    let fx = this.ex[0] + this.push[0], fy = -this.m * this.g + this.ex[1] + this.push[1], tq = this.ex[2];
     const lo = p.susLen - p.travel, hi = p.susLen + p.travel * 0.35;
     for (const w of this.wh) {
       const rax = w.ax * c - w.ay * s, ray = w.ax * s + w.ay * c;

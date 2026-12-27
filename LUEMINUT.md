@@ -61,7 +61,8 @@ Selaimet antavat puhelimen asentotiedon vain suojatussa (**https**) osoitteessa.
 tarjoaa nappia *Siirry suojattuun osoitteeseen*. Osoite on sama, mutta alussa on `https://`. Selain varoittaa
 varmenteesta, koska palvelin on tehnyt sen itse: valitse **Lisäasetukset → Jatka** (iPhonella *Lisää tietoja →
 Avaa sivusto*). Nimi ja asetukset siirtyvät mukana. iPhone kysyy vielä luvan liikeanturiin.
-Herkkyyttä voi säätää asetuksista. Jos anturi ei toimi, käytössä ovat nuolet.
+Herkkyyttä voi säätää asetuksista. Jos anturi ei toimi, käytössä ovat nuolet. Jos peliin ei pääse
+https-osoitteessa (mahdollista osalla iPhoneista), aloitusruutuun tulee nappi takaisin tavalliseen osoitteeseen.
 
 ### Sujuvuus puhelimessa
 
@@ -72,7 +73,8 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 ## Peli
 
 - **Pisin matka**: aja niin pitkälle kuin pääset. Kierros päättyy, kun kaadut (pää osuu maahan)
-  tai bensa loppuu. Kun kaikki muut ovat ulkona, kierros päättyy myös viimeiseltä. Yksin saa ajaa vapaasti.
+  tai bensa loppuu. Kun kaikki muut ovat ulkona (kaatuneet, bensa loppu tai
+  poistuneet), kierros päättyy myös viimeiseltä. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa kaasu kallistaa taaksepäin ja jarru eteenpäin.

@@ -40,6 +40,7 @@ if (location.hash.startsWith('#mm=')) try {
   if (h.name) { localStorage.setItem('mm_name', String(h.name).slice(0, 16)); sessionStorage.setItem('mm_autojoin', '1'); }
   if (h.color) localStorage.setItem('mm_color', String(h.color));
   if (h.opts && typeof h.opts === 'object') localStorage.setItem('mm_opts', JSON.stringify(h.opts));
+  if (h.spect === '0' || h.spect === '1') localStorage.setItem('mm_spect2', h.spect);
   S.wantColor = localStorage.getItem('mm_color');
 } catch {}
 let OPT = { ...OPT_DEF };
@@ -128,7 +129,8 @@ function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}`);
   S.ws = ws;
-  ws.onopen = () => send({ t: 'hello', name: $('#name').value.trim(), color: S.wantColor });
+  let opened = false;
+  ws.onopen = () => { opened = true; send({ t: 'hello', name: $('#name').value.trim(), color: S.wantColor }); };
   ws.onmessage = e => { try { onMsg(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   ws.onclose = () => {
     if (S.ws !== ws) return;
@@ -136,7 +138,8 @@ function connect() {
     S.ws = null; S.id = null; S.game = null;
     show('join');
     $('#settings').classList.add('hidden');
-    if (was) S.retry = 8; // puhelimen lukitus tai WLAN-katkos: liitytään itsestään takaisin
+    if (was) { S.retry = 40; S.was = true; } // puhelimen lukitus tai WLAN-katkos: liitytään itsestään takaisin
+    if (!opened && location.protocol === 'https:') $('#btn-http').classList.remove('hidden'); // osa iPhoneista ei hyväksy itse tehtyä varmennetta pelin yhteydelle
     $('#join-msg').textContent = S.retry > 0 ? 'Yhteys katkesi – yritetään uudelleen…' : 'Palvelimeen ei saatu yhteyttä. Onko peli käynnissä ja puhelin samassa WLANissa?';
     retryJoin();
   };
@@ -146,7 +149,9 @@ function retryJoin() {
   if (!(S.retry > 0)) return;
   S.retryT = setTimeout(() => { if (S.ws || S.id || S.screen !== 'join') return; S.retry--; connect(); }, 1500);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.retry > 0) retryJoin(); });
+const comeBack = () => { if (!document.hidden && S.was && !S.ws && !S.id) { S.retry = 40; retryJoin(); } };
+document.addEventListener('visibilitychange', comeBack);
+addEventListener('online', comeBack);
 function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 const isHost = () => S.lobby && S.lobby.hostId === S.id;
 const bestOf = (P, st) => (st.view === '3d' ? P?.best3d : P?.best)?.[st.stage] || 0; // 3D:llä omat ennätykset
@@ -169,8 +174,9 @@ function onMsg(m) {
       retryJoin(); // vanha yhteys voi vielä varata nimen hetken
       break;
     case 'welcome':
-      S.id = m.id; S.profile = m.profile; S.admin = !!m.admin; S.retry = 0;
-      initSpectator();
+      S.id = m.id; S.profile = m.profile; S.admin = !!m.admin; S.retry = 0; S.was = false;
+      $('#btn-http').classList.add('hidden');
+      initSpectator(!!m.local);
       $('#join-msg').textContent = '';
       show('lobby');
       break;
@@ -184,6 +190,7 @@ function onMsg(m) {
       break;
     case 'lobby':
       S.lobby = m;
+      for (const id of [...S.ghostBuf.keys()]) if (!m.players.some(p => p.id === id)) S.ghostBuf.delete(id); // poistuneen auto ei jää radalle
       if (m.ver && S.ver0 && m.ver !== S.ver0) {
         // uusi versio: aulassa/valikoissa ladataan sivu heti ja liitytään takaisin samalla nimellä; ajon aikana vain ilmoitus
         if (S.screen === 'lobby' || S.screen === 'garage') { sessionStorage.setItem('mm_autojoin', '1'); location.reload(); return; }
@@ -213,7 +220,12 @@ function onMsg(m) {
         if (!b) S.ghostBuf.set(id, (b = []));
         const p = S.parts.get(id);
         if (!p) continue;
-        b.push({ t: now, s: unpack(p.vehicle, s) });
+        // sama tila uudelleen: joko viesti ehti kahteen lähetykseen (ohitetaan) tai laite on hiljaa (auto pysähtyy)
+        if (b.raw && b.raw[0] === s[0] && b.raw[1] === s[1] && b.raw[2] === s[2]) {
+          if (b.still || now - b.changed < 300) continue;
+          b.still = true;
+          b.push({ t: now, s: { ...unpack(p.vehicle, s), vx: 0, vz: 0 } });
+        } else { b.raw = s; b.changed = now; b.still = false; b.push({ t: now, s: unpack(p.vehicle, s) }); }
         if (b.length > 12) b.shift();
       }
       break;
@@ -463,6 +475,8 @@ $('#btn-back').onclick = () => show('lobby');
 
 // ---------------- tulokset ----------------
 function showResults(m) {
+  const g = S.game;
+  if (g?.car && !g.done) { flushCoins(); g.done = true; g.nitroT = 0; document.body.classList.remove('driving'); } // isäntä lopetti kesken: ajo loppuu tähän
   const race = m.settings.mode === 'race';
   $('#res-title').textContent = `Tulokset – ${STAGES[m.settings.stage].name}, ${MODES[m.settings.mode]}${race ? ` ${m.settings.raceLen} m` : ''}`;
   const why = { crash: 'kaatui', fuel: 'bensa loppui', finish: 'maalissa', quit: 'luovutti', last: 'viimeinen ajossa', kesken: 'kesken' };
@@ -498,18 +512,16 @@ const GAS_KEYS = ['ArrowRight', 'KeyD', 'ArrowUp', 'KeyW'], BRAKE_KEYS = ['Arrow
 // 3D-tilassa sivunuolet ohjaavat: ↑/W kaasu, ↓/S jarru, ←→/AD ohjaus
 const KEYS3 = { ArrowUp: 'kGas', KeyW: 'kGas', ArrowDown: 'kBrake', KeyS: 'kBrake', ArrowLeft: 'kLeft', KeyA: 'kLeft', ArrowRight: 'kRight', KeyD: 'kRight' };
 // Palvelinkone (läppäri) on oletuksena katsoja – valinta muistetaan, ja sen voi vaihtaa aulassa
-async function isServerMachine() {
-  if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) return true;
-  try { return ((await (await fetch('/api/addr', { cache: 'no-store' })).json()).addresses || []).some(a => new URL(a).hostname === location.hostname); } catch { return false; }
-}
-async function initSpectator() {
-  let pref = localStorage.getItem('mm_spect');
-  if (pref === null && await isServerMachine()) { pref = '1'; localStorage.setItem('mm_spect', '1'); }
+// (palvelin kertoo, tuleeko yhteys siltä itseltään – puhelimen osoiterivistä sitä ei voi päätellä)
+const SPECT = 'mm_spect2'; // vanha avain saattoi tallentua puhelimiin väärin
+function initSpectator(local) {
+  let pref = localStorage.getItem(SPECT);
+  if (pref === null && local) { pref = '1'; localStorage.setItem(SPECT, '1'); }
   const master = (S.profile?.name || '').toLowerCase() === 'isäntä'; // Isäntä on aina katsoja (palvelin asettaa)
   if (pref === '1' || (pref === '0' && !master)) send({ t: 'spectator', on: pref === '1' });
 }
 $('#opt-spect').onchange = e => {
-  localStorage.setItem('mm_spect', e.target.checked ? '1' : '0');
+  localStorage.setItem(SPECT, e.target.checked ? '1' : '0');
   send({ t: 'spectator', on: e.target.checked });
 };
 // katsoja: napautus / nuolinäppäin vaihtaa seurattavaa pelaajaa
@@ -629,9 +641,11 @@ async function enableTilt() {
   } catch { /* lupa vaatii napautuksen: yritetään seuraavalla */ } finally { TILT.busy = false; applySteer(); }
 }
 document.addEventListener('click', () => { if (OPT.steer === 'tilt' && !TILT.on && !TILT.fail) enableTilt(); }, { capture: true });
-function goSecure() {
-  const d = { name: S.profile?.name || $('#name').value.trim(), color: S.wantColor, opts: OPT };
-  location.href = `https://${location.host}/#mm=${encodeURIComponent(JSON.stringify(d))}`;
+$('#btn-http').onclick = () => goTo('http');
+function goSecure() { goTo('https'); }
+function goTo(proto) {
+  const d = { name: S.profile?.name || $('#name').value.trim(), color: S.wantColor, opts: OPT, spect: localStorage.getItem(SPECT) };
+  location.href = `${proto}://${location.host}/#mm=${encodeURIComponent(JSON.stringify(d))}`;
 }
 function toggleCam() {
   OPT.cam = OPT.cam === 'fp' ? 'chase' : 'fp';
@@ -647,6 +661,7 @@ function hitPedal(x, y) {
   return null;
 }
 function touchPedals(e) {
+  if (document.querySelector('.overlay:not(.hidden)')) { for (const [, key] of PEDALS) setPedal(key, false); return; } // valikko auki: napautukset kuuluvat sille
   const held = new Set();
   for (const t of e.touches) { const k = hitPedal(t.clientX, t.clientY); if (k) held.add(k); }
   for (const [, key] of PEDALS) setPedal(key, held.has(key));
@@ -754,7 +769,7 @@ function startGame(m, spectate) {
     if (t3) initLateral(car, dims(me.vehicle), gridZ(m.parts.indexOf(me), m.parts.length, T.road));
   }
   S.game = {
-    t3, v3: t3 && V3.ok, pairs: new Map(), box: car && t3 ? carBox(me.vehicle, car.def, dims(me.vehicle)) : null,
+    round: m.round, t3, v3: t3 && V3.ok, pairs: new Map(), box: car && t3 ? carBox(me.vehicle, car.def, dims(me.vehicle)) : null,
     T, P, stage: STAGES[st.stage], settings: st, car, spectate: !car,
     vid: me?.vehicle, col: me?.color,
     countdown: spectate ? 0 : (m.countdown || 3), lastBeep: 4, time: 0,
@@ -793,7 +808,7 @@ function finishRun(reason) {
   g.done = true; g.endReason = reason;
   document.body.classList.remove('driving');
   flushCoins();
-  send({ t: 'done', dist: g.maxX, reason });
+  send({ t: 'done', dist: g.maxX, reason, r: g.round });
   sendState();
   const txt = { crash: g.lava ? 'Paloit laavaan!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Kierros päättyi' }[reason];
   toast(txt, reason === 'finish' || reason === 'last' ? '#ffd54f' : '#ff7043', 3, true);
@@ -801,7 +816,7 @@ function finishRun(reason) {
 }
 function flushCoins() {
   const g = S.game;
-  if (g && g.coinsPending > 0) { send({ t: 'coins', c: g.coinsPending }); g.coinsPending = 0; }
+  if (g && g.coinsPending > 0) { send({ t: 'coins', c: g.coinsPending, r: g.round }); g.coinsPending = 0; }
 }
 function sendState() {
   const g = S.game;
@@ -809,7 +824,7 @@ function sendState() {
   const s = g.car.pack();
   s.push(Math.round(g.maxX), g.done ? 1 : g.safeT > 0 ? 2 : 0);
   if (g.t3) for (const v of [g.car.z, g.car.psi, g.car.roll, g.car.vx, g.car.vz]) s.push(Math.round(v * 1000) / 1000);
-  send({ t: 'st', s, d: g.maxX });
+  send({ t: 'st', s, d: g.maxX, r: g.round });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
 
@@ -903,12 +918,12 @@ function updateGame(dt, ghosts = []) {
   // ilokaasu: työntövoima auton suuntaan
   if (g.nitroT > 0 && canDrive) {
     g.nitroT -= dt;
-    const F = car.m * NITRO_ACC, c = Math.cos(car.a), s = Math.sin(car.a);
-    car.ex[0] = c * F; car.ex[1] = s * F;
+    const F = car.trailers.reduce((s, t) => s + t.m, car.m) * NITRO_ACC, c = Math.cos(car.a), s = Math.sin(car.a);
+    car.push[0] = c * F; car.push[1] = s * F;
     const bx = car.x - c * 1.6, by = car.y - s * 1.6 + 0.1;
     for (let i = 0; i < 3; i++) fx(bx, by, -c * (6 + Math.random() * 4) + (Math.random() - 0.5) * 2, -s * 6 + (Math.random() - 0.5) * 2, ['#4fc3f7', '#e1f5fe', '#ffab40'][i], 0.16, 0.35);
     if (g.nitroT <= 0) updateNitroBtn();
-  } else { if (g.nitroT > 0 && !canDrive) g.nitroT = 0; car.ex[0] = car.ex[1] = 0; }
+  } else { if (g.nitroT > 0 && !canDrive) g.nitroT = 0; car.push[0] = car.push[1] = 0; }
   car.step(dt, gas, brake, air);
   if (g.t3) {
     stepLateral(car, dt, canDrive ? input.steer : 0, Number(OPT.assist));
@@ -1317,7 +1332,12 @@ function draw3(world, dt) {
 }
 const clearHud = () => { if (S.hudDirty !== false) { S.hudDirty = false; R.wipe(); } };
 const show3d = on => { if (S.shown3d !== on) { S.shown3d = on; $('#game3d').classList.toggle('hidden', !on); } };
+// Yksittäinen virhe ei saa pysäyttää peliä: seuraava kehys tilataan aina ensin
 function frame(now) {
+  requestAnimationFrame(frame);
+  try { step(now); } catch (e) { if (!S.lastErr || now - S.lastErr > 2000) { S.lastErr = now; console.error(e); } }
+}
+function step(now) {
   const raw = now - last, dt = Math.min(0.1, raw / 1000);
   last = now;
   const g = S.game;
@@ -1325,7 +1345,8 @@ function frame(now) {
     const ghosts = ghostStates();
     // hitaallakin laitteella aika kulkee oikein: pitkä kehys lasketaan useassa osassa
     for (let n = Math.max(1, Math.ceil(dt / 0.034)), i = 0; i < n && S.game === g; i++) updateGame(dt / n, ghosts);
-    if (S.game !== g) { requestAnimationFrame(frame); return; }
+    if (S.game !== g) return;
+    if (g.t3) g.v3 = V3.ok && !(V3.lost && now - V3.lostAt > 3000); // näytönohjain ei palaudu → sivukuva, kunnes palautuu
     if (g.v3 && S.screen === 'game') V3.tick(raw);
     let target = null;
     if (g.car) target = { x: g.car.x, y: g.car.y, vx: g.car.vx, vy: g.car.vy };
@@ -1378,9 +1399,8 @@ function frame(now) {
     nameTags(null, []);
     if (v3) { // valikoiden takana lennetään 3D-rataa pitkin
       clearHud();
-      if (isTouch && (S.half = !S.half)) { d.skip = dt; requestAnimationFrame(frame); return; } // puhelimessa 30 k/s: säästää akkua ja lämpöä
+      if (isTouch && (S.half = !S.half)) { d.skip = dt; return; } // puhelimessa 30 k/s: säästää akkua ja lämpöä
       draw3({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [], fly: 20 + d.t * 9 }, dt + (d.skip || 0)); d.skip = 0;
-      requestAnimationFrame(frame);
       return;
     }
     const x = 20 + d.t * 4;
@@ -1388,7 +1408,6 @@ function frame(now) {
     R.cam.x = x; R.cam.y += ((d.T.height(x) + 5) - R.cam.y) * Math.min(1, dt * 2);
     R.draw({ T: d.T, P: null, stage: STAGES[stId], mode: 'distance', raceLen: 0, time: d.t, me: null, ghosts: [] }, dt); S.hudDirty = true;
   }
-  requestAnimationFrame(frame);
 }
 applyOpts();
 requestAnimationFrame(frame);

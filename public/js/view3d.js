@@ -23,7 +23,7 @@ export class View3D {
     try { this.lv.n = clamp(Number(localStorage.getItem('mm_q3')) | 0, 0, LEVELS.length - 1); } catch {}
     this.q = LEVELS[this.lv.n].q; this.pending = new Set(); this.ready = [];
     try { this.init(); this.ok = true; } catch (e) { console.warn('3D ei käytettävissä:', e.message); return; }
-    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; this.lostAt = performance.now(); });
     canvas.addEventListener('webglcontextrestored', () => { try { this.init(); this.lost = false; } catch (e) { console.error(e); } });
     this.startWorker();
     this.resize();
@@ -228,6 +228,7 @@ export class View3D {
   }
   // Rata- tai maailmakoordinaatti → ruudun pikselit (nimilaput). null = kameran takana
   project(x, y, z) {
+    if (!this.T || !this.eye || this.lost) return null;
     const p = this.P(x, z), d = [p[0] - this.eye[0], y - this.eye[1], p[1] - this.eye[2]], dot = v => d[0] * v[0] + d[1] * v[1] + d[2] * v[2], w = dot(this.f);
     return w < 0.3 ? null : [this.W / 2 * (1 + dot(this.r) / (w * this.tx)), this.H / 2 * (1 - dot(this.u) / (w * this.ty)), w];
   }

@@ -255,10 +255,11 @@ function startRound() {
   room.startedAt = Date.now() + 3000;
   room.results = null;
   room.parts = [...players.values()].filter(p => p.name && !p.spectator).map(p => p.id);
+  room.started = room.parts.length;
   const parts = [];
   for (const id of room.parts) {
     const p = players.get(id);
-    Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null });
+    Object.assign(p, { done: false, dist: 0, time: null, reason: null, coinsRound: 0, state: null, stAt: 0, raceVeh: vehOf(p) });
     const r = room.settings.upgrades;
     const gear = r === 'none' ? [] : r === 'max' ? ACCESSORIES.filter(a => a.kind === 'gear').map(a => a.id) : [...p.profile.gear];
     parts.push({ id, name: p.name, color: p.color, vehicle: vehOf(p), upg: upgradesFor(p), gear, items: r !== 'none' });
@@ -287,8 +288,10 @@ function finishPlayer(p, dist, reason) {
 }
 // Pisin matka: kun kaikki muut ovat ulkona, kierros päättyy – viimeinen ei voi ajaa ja kerätä kolikoita loputtomiin.
 // Kuljettajan laite lähettää ensin viimeiset kolikot ja matkan; jos se ei vastaa, palvelin päättää itse.
+// Edellisen kierroksen viestejä voi olla vielä matkalla, kun uusi alkaa: ne tunnistetaan kierroksen numerosta
+const thisRound = m => m.r == null || m.r === room.round;
 function checkLast() {
-  if (room.phase !== 'running' || room.settings.mode !== 'distance' || room.parts.length < 2) return;
+  if (room.phase !== 'running' || room.settings.mode !== 'distance' || room.started < 2) return; // myös poistuneet ovat ulkona
   const left = room.parts.map(id => players.get(id)).filter(p => p && !p.done);
   if (left.length !== 1 || left[0].lastCall === room.round) return;
   const p = left[0], round = room.round;
@@ -304,7 +307,7 @@ function checkRoundEnd(force = false) {
   for (const p of active) if (!p.done) saveBest(p); // isäntä lopetti kesken: ajettu matka lasketaan silti
   const race = room.settings.mode === 'race';
   const list = active.map(p => ({
-    id: p.id, name: p.name, color: p.color, vehicle: vehOf(p),
+    id: p.id, name: p.name, color: p.color, vehicle: p.raceVeh || vehOf(p), // millä ajettiin, ei mikä on nyt valittuna
     dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0,
   }));
   list.sort((a, b) => {
@@ -341,7 +344,7 @@ function checkRoundEnd(force = false) {
   }
   saveProfiles();
   room.results = list;
-  room.phase = 'results';
+  room.phase = 'results'; room.endedAt = Date.now();
   room.parts = [];
   broadcast({ t: 'results', results: list, settings: room.settings });
   for (const p of players.values()) if (p.award) { p.ws.send({ t: 'award', ...p.award, total: p.profile.wins }); p.award = null; }
@@ -362,6 +365,7 @@ function onConnect(ws, local = false) {
       room.hostId = next ? next.id : null;
       if (next) feed(`👑 ${next.name} on nyt isäntä`);
     }
+    if (room.phase === 'running' && room.parts.includes(p.id) && !p.done) { saveBest(p); saveProfiles(); } // ajettu matka jää talteen
     room.parts = room.parts.filter(id => id !== p.id);
     if (room.phase === 'running' && room.parts.length === 0) { room.phase = 'lobby'; }
     feed(`${p.name} poistui pelistä`);
@@ -396,11 +400,11 @@ function onConnect(ws, local = false) {
       }
       saveProfiles();
       console.log(`+ ${name} liittyi`);
-      ws.send({ t: 'welcome', id: p.id, profile: p.profile, admin: isAdmin(p) });
+      ws.send({ t: 'welcome', id: p.id, profile: p.profile, admin: isAdmin(p), local: p.local });
       if (room.phase === 'running') {
         ws.send({
           t: 'spectate', seed: room.seed, settings: room.settings,
-          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: vehOf(q) })),
+          parts: room.parts.map(id => players.get(id)).filter(Boolean).map(q => ({ id: q.id, name: q.name, color: q.color, vehicle: q.raceVeh || vehOf(q) })),
         });
       }
       feed(`${name} liittyi peliin`);
@@ -523,7 +527,7 @@ function onConnect(ws, local = false) {
         if (isHost && room.phase === 'running') checkRoundEnd(true);
         break;
       case 'st':
-        if (room.phase === 'running' && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40 && m.s.every(Number.isFinite)) {
+        if (room.phase === 'running' && thisRound(m) && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40 && m.s.every(Number.isFinite)) {
           p.state = m.s; p.stAt = Date.now();
           if (!p.done) p.dist = Math.max(p.dist, Math.min(1e6, Number(m.d) || 0));
         }
@@ -544,11 +548,12 @@ function onConnect(ws, local = false) {
         break;
       case 'coins': { // kerätyt kolikot kesken kierroksen (tallennetaan heti)
         const c = Math.max(0, Math.min(200000, Math.floor(Number(m.c) || 0)));
-        if (c) { p.profile.coins += c; p.coinsRound += c; saveProfiles(); sendProfile(p); }
+        // vain käynnissä olevan (tai juuri päättyneen) kierroksen kolikot
+        if (c && thisRound(m) && (room.phase === 'running' || Date.now() - (room.endedAt || 0) < 3000)) { p.profile.coins += c; p.coinsRound += c; saveProfiles(); sendProfile(p); }
         break;
       }
       case 'done': {
-        if (room.phase !== 'running' || !room.parts.includes(p.id) || p.done) break;
+        if (room.phase !== 'running' || !thisRound(m) || !room.parts.includes(p.id) || p.done) break;
         finishPlayer(p, m.dist, ['crash', 'fuel', 'finish', 'quit'].includes(m.reason) || (m.reason === 'last' && p.lastCall === room.round) ? m.reason : 'quit');
         break;
       }
