@@ -374,8 +374,8 @@ export const COMBO_MAX = 6;
 
 export const UPGRADES = [
   { id: 'engine', name: 'Moottori', desc: 'Lisää vääntöä ja huippunopeutta' },
-  { id: 'susp', name: 'Jousitus', desc: 'Pehmeämmät hypyt ja parempi vakaus' },
-  { id: 'tires', name: 'Renkaat', desc: 'Parempi pito' },
+  { id: 'susp', name: 'Jousitus', desc: 'Auto ei pompi hypyn jälkeen' },
+  { id: 'tires', name: 'Renkaat', desc: 'Parempi pito, muta ei hidasta' },
   { id: 'fuel', name: 'Tankki', desc: 'Bensa riittää pidempään' },
 ];
 export const MAX_LVL = 10;
@@ -389,21 +389,36 @@ export function upgradeCost(vid, lvl) {
   return Math.round(base * Math.pow(1.4, lvl) / 10) * 10;
 }
 
+// Virityksen vaikutus tasolla l: ensimmäiset tasot tuntuvat eniten (taso 1 = 18 %, 3 = 47 %, 5 = 68 %, 10 = 100 % koko hyödystä)
+export const gain = l => (1 - Math.pow(0.86, l || 0)) / (1 - Math.pow(0.86, MAX_LVL));
 export function applyUpgrades(def, lv = {}) {
-  const e = lv.engine || 0, s = lv.susp || 0, t = lv.tires || 0, f = lv.fuel || 0;
+  const e = gain(lv.engine), s = gain(lv.susp), t = gain(lv.tires), f = gain(lv.fuel);
+  const susLen = def.susLen * (1 + 0.15 * s);
   return {
     mass: def.mass, wheelMass: def.wheelMass,
-    torque: def.torque * (1 + 0.11 * e),
-    maxSpeed: def.maxSpeed * (1 + 0.05 * e),
-    airAcc: def.airAcc * (1 + 0.02 * e), airMax: def.airMax,
-    k: def.k * (1 + 0.03 * s), zeta: def.zeta + 0.025 * s,
-    travel: def.travel * (1 + 0.03 * s), susLen: def.susLen,
-    grip: def.grip * (1 + 0.045 * t),
-    fuelUse: def.fuelUse / (1 + 0.14 * f),
+    torque: def.torque * (1 + 1.7 * e),
+    maxSpeed: def.maxSpeed * (1 + 0.6 * e),
+    airAcc: def.airAcc * (1 + 0.2 * e), airMax: def.airMax,
+    // jousitus: pidempi joustovara, vahvempi vaimennus; soak = kuinka paljon laskeutumisesta imeytyy (0…1), ks. world.js
+    k: def.k * (1 + 0.3 * s), zeta: def.zeta + 0.35 * s, susLen,
+    travel: Math.min(susLen * 0.95, def.travel * (1 + 0.6 * s)), soak: s,
+    grip: def.grip * (1 + 0.8 * t), mud: 1 / (1 + 1.3 * t), // mud: mudan ja pientareen vastuskerroin
+    fuelUse: def.fuelUse / (1 + 2 * f),
     reverse: def.reverse, reaction: def.reaction,
     stageGrip: def.stageGrip || {},
     thrust: def.thrust || 0,
   };
+}
+// Autotallissa näytettävät luvut: mitä taso antaa
+export function upgradeInfo(vid, stat, l) {
+  const d = VEHICLES[vid], p = applyUpgrades(d, { [stat]: l }), pc = v => `+${Math.round(v * 100)} %`;
+  switch (stat) {
+    case 'engine': return `${Math.round(p.maxSpeed * 3.6)} km/h` + (l ? `, vääntö ${pc(p.torque / d.torque - 1)}` : '');
+    case 'susp': return `joustoa ${Math.round(p.travel * 100)} cm` + (l ? `, pomppiminen −${Math.round(p.soak * 85)} %` : '');
+    case 'tires': return l ? `pito ${pc(p.grip / d.grip - 1)}, mudan vastus −${Math.round((1 - p.mud) * 100)} %` : 'vakiorenkaat';
+    case 'fuel': return `tankki riittää ${Math.round(FUEL_SECONDS / p.fuelUse)} s`;
+  }
+  return '';
 }
 
 // Pokaalipalkinnot: kun voittoja on kertynyt tietty määrä, saa kolikoita (kerran per raja)
@@ -417,9 +432,15 @@ export const TROPHY_REWARDS = [
 
 // Aloitusraha: uusi pelaaja saa heti, vanha kerran seuraavalla liittymisellä
 export const START_COINS = 1000;
+export const COIN_MUL = 1.6; // radalta kerättyjen kolikoiden arvokerroin (5/10/20/40 → 8/16/32/64)
 export const ROOF_TIME = 6; // s, jonka hytillinen auto saa olla katollaan ennen kuin se lasketaan kaatuneeksi
 
 export const MODES = { distance: 'Pisin matka', race: 'Kisa maaliin' };
+export const MODE_INFO = {
+  distance: 'Kaverien kanssa viimeisenä ajossa oleva voittaa, muut järjestyvät ajetun matkan mukaan.',
+  race: 'Ensimmäinen maalissa voittaa.',
+};
+export const WIN_MIN = 100; // m, jotka on vähintään ajettava palkintoja varten
 // Ajotila: 3D = tiellä on leveys ja mutkat, ohjataan itse; 2D = perinteinen sivukuva
 export const VIEWS = { '3d': '3D – takaa kuvattu', '2d': '2D – sivukuva' };
 export const UPGRADE_RULES = { own: 'Omat päivitykset', none: 'Ei päivityksiä (tasapeli)', max: 'Kaikki täysillä' };

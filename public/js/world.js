@@ -306,6 +306,8 @@ export class Pickups {
 const SUB_HZ = 600;
 // Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
 export const AIR = { gas: 1.3, brake: 1.2, lim: 1.0, wheel: 0.35, r0: 0.05, r1: 0.12 };
+// Jousituspäivityksen teho laskeutumisen jälkeen: pull = lisäpaino pompussa, turn = keinunnan vaimennus (1/s)
+export const SOAK = { pull: 2.2, turn: 5 };
 // Keulimisen hillintä: ground = vääntöreaktion osuus maassa kaasulla, cut = vedon kevennys keulan noustessa,
 // h0/h1 = korkeus (m), jossa kaasun ilmaohjaus alkaa / on täysi. Pohjassa pidetty kaasu ei ole volttikäsky: se vain nostaa
 // nokan maan suuntaiseksi. Ilmassa uudelleen painettu kaasu kääntää autoa = voltti.
@@ -316,7 +318,7 @@ const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytki
 function trailerParams(td) {
   return {
     mass: td.mass, wheelMass: td.wheelMass, k: td.k, zeta: td.zeta, travel: td.travel, susLen: td.susLen,
-    grip: 1, torque: 0, maxSpeed: 1, reverse: 0, reaction: 0, airAcc: 0, airMax: 0, stageGrip: {}, thrust: 0, fuelUse: 0,
+    grip: 1, torque: 0, maxSpeed: 1, reverse: 0, reaction: 0, airAcc: 0, airMax: 0, soak: 0, mud: 1, stageGrip: {}, thrust: 0, fuelUse: 0,
   };
 }
 
@@ -326,6 +328,7 @@ export class Car {
     const st = terrain.stage;
     this.g = st.gravity;
     this.airG = st.airG ?? AIR_GRAVITY;
+    this.soak = params.soak || 0; this.mud = params.mud ?? 1; this.settle = 0; this.flew = 0;
     this.fresh = 0; this.airOn = 0;
     this.gScale = Math.min(1, this.g / 9.81);
     this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
@@ -406,6 +409,9 @@ export class Car {
     const n = Math.max(1, Math.ceil(dt * SUB_HZ)), h = dt / n;
     let g = false, hc = false;
     const tr = this.trailers.length;
+    // hyppyristä ja laavakuopan yli on tarkoituskin lentää: siellä jousitus ei paina autoa maahan
+    const S = this.T.stage;
+    if (this.settle > 0 && ((S.pits && (this.T.pitAt(this.x) || this.T.pitAt(this.x + 4))) || (S.ramps && (this.T.rampAt(this.x) || this.T.rampAt(this.x + 4))))) this.settle = 0;
     // painettiinko kaasu (1) tai jarru (-1) vasta ilmassa?
     const dir = Math.sign(air), t = this.airTime || 0;
     if (dir !== this.fresh || t < 0.03) this.fresh = 0;
@@ -460,7 +466,11 @@ export class Car {
     if (T.is3d) { T.lz = this.z || 0; T.tw = this.tw || 0; } // 3D: maasto luetaan auton omalta kaistalta
     const c = Math.cos(this.a), s = Math.sin(this.a);
     const ux = s, uy = -c, nx = c, ny = s;
-    const grav = this.g * (this.grounded || this.hullContact ? 1 : this.airG);
+    // Jousitus imee laskeutumisen: hetken hypyn jälkeen auto painuu takaisin maahan eikä lähde uuteen pomppuun, ja keinunta vaimenee
+    if (!this.grounded) { if (this.settle <= 0) this.flew += h; } else { if (this.flew > 0.25) this.settle = 0.9; this.flew = 0; }
+    this.settle = Math.max(0, this.settle - h);
+    const soak = this.settle > 0 ? this.soak : 0;
+    const grav = this.g * (this.grounded || this.hullContact ? 1 : this.airG * (1 + SOAK.pull * soak));
     let fx = this.ex[0] + this.push[0], fy = -this.m * grav + this.ex[1] + this.push[1], tq = this.ex[2];
     const lo = p.susLen - p.travel, hi = p.susLen + p.travel * 0.35;
     for (const w of this.wh) {
@@ -470,7 +480,7 @@ export class Car {
       const rvx = w.vx - (this.vx - this.w * ray), rvy = w.vy - (this.vy + this.w * rax);
       const vs = rvx * ux + rvy * uy, ve = rvx * nx + rvy * ny;
       let Fs = -(p.k * (sl - p.susLen) + this.c * vs);
-      if (sl < lo) Fs += -w.kp * 0.25 * (sl - lo) - w.cp * 0.5 * vs;
+      if (sl < lo) Fs += -w.kp * 0.25 * (sl - lo) * (vs > 0 ? 1 - 0.9 * this.soak : 1) - w.cp * 0.5 * vs; // pohjaan lyönti ei viritettynä ponnauta
       else if (sl > hi) Fs += -w.kp * 0.25 * (sl - hi) - w.cp * 0.5 * vs;
       const Fe = -(w.kp * el + w.cp * ve);
       const Fx = ux * Fs + nx * Fe, Fy = uy * Fs + ny * Fe;
@@ -510,7 +520,7 @@ export class Car {
       if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
     }
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
-    this.w *= 1 - (0.12 + this.calm) * h;
+    this.w *= 1 - (0.12 + this.calm + SOAK.turn * soak) * h;
     this.vx *= 1 - 0.015 * h;
     for (const w of this.wh) {
       w.vx += (w.fx / w.m) * h; w.vy += (w.fy / w.m) * h; w.om += (w.tq / w.I) * h;
@@ -535,7 +545,7 @@ export class Car {
         Jt = clamp(Jt, -lim, lim);
         w.vx += (Jt * tx) / w.m; w.vy += (Jt * ty) / w.m; w.om += (w.r * Jt) / w.I;
         w.slip = Math.abs(vt);
-        const dr = this.drag + T.dragAt(w.x); // kentän muta + suonsilmät
+        const dr = (this.drag + T.dragAt(w.x)) * this.mud; // kentän muta + suonsilmät
         if (dr) { w.om *= 1 - dr * h; w.vx *= 1 - dr * 0.5 * h; }
       }
       if (T.hasCeil) {

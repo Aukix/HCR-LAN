@@ -1,8 +1,8 @@
 // Mäkimestari LAN – asiakas: käyttöliittymä, verkko ja pelisilmukka.
 import {
-  STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
+  STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, MODE_INFO, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
-  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME,
+  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME, COIN_MUL, upgradeInfo,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
 import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, nudge, advance } from './track3d.js';
@@ -32,7 +32,7 @@ if (isTouch) { V3.lift = 1.3; V3.touch = true; if (V3.ok) V3.resize(); } // puhe
 document.body.classList.toggle('touch', isTouch);
 
 // ---------------- asetukset ----------------
-const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high', assist: '0.5', cam: 'chase', steer: 'pad', tiltSens: 5 };
+const OPT_DEF = { music: true, musicVol: 45, sfx: true, sfxVol: 80, vibra: true, hints: true, pedal: 'm', gfx: 'high', assist: '0', cam: 'chase', steer: 'pad', tiltSens: 5 };
 // Siirto suojattuun (https) osoitteeseen kallistusohjausta varten: nimi ja asetukset tulevat mukana osoitteessa
 if (location.hash.startsWith('#mm=')) try {
   const h = JSON.parse(decodeURIComponent(location.hash.slice(4)));
@@ -44,7 +44,12 @@ if (location.hash.startsWith('#mm=')) try {
   S.wantColor = localStorage.getItem('mm_color');
 } catch {}
 let OPT = { ...OPT_DEF };
-try { OPT = { ...OPT_DEF, ...JSON.parse(localStorage.getItem('mm_opts') || '{}') }; } catch {}
+try {
+  const o = JSON.parse(localStorage.getItem('mm_opts') || '{}');
+  // ohjausapu on nyt oletuksena pois: aiempi oletus (0.5) nollataan kerran, itse valittu "Vahva" säilyy
+  if (!o.assistV2 && o.assist === '0.5') o.assist = '0';
+  OPT = { ...OPT_DEF, ...o, assistV2: true };
+} catch {}
 function applyOpts() {
   localStorage.setItem('mm_opts', JSON.stringify(OPT));
   snd.configure(OPT);
@@ -233,7 +238,7 @@ function onMsg(m) {
     case 'bump': gotBump(m); break;
     case 'out': finishRun('quit'); break; // peli oli taustalla liian kauan
     case 'last': // muut ovat ulkona: palvelin päättää kierroksen
-      if (S.game?.car && !S.game.done) { toast('Muut ovat ulkona – kierros päättyy!', '#ffd54f', 1.8, true); S.game.lastT = 1.8; }
+      if (S.game?.car && !S.game.done) { toast('🏆 Jäit viimeisenä ajoon – voitit!', '#ffd54f', 1.8, true); S.game.lastT = 1.8; }
       break;
     case 'results':
       showResults(m);
@@ -368,6 +373,7 @@ function renderLobby() {
   fillSelect($('#set-len'), RACE_LENGTHS.map(l => [l, `${l} m`]), st.raceLen);
   fillSelect($('#set-upg'), Object.entries(UPGRADE_RULES), st.upgrades);
   for (const s of ['#set-stage', '#set-view', '#set-mode', '#set-len', '#set-upg']) $(s).disabled = !host || L.phase === 'running';
+  $('#mode-desc').textContent = MODE_INFO[st.mode] || '';
   $('#lbl-len').style.display = st.mode === 'race' ? '' : 'none';
   $('#stage-desc').textContent = STAGES[st.stage].desc + (STAGES[st.stage].coinMul ? ` Kolikot x${STAGES[st.stage].coinMul}.` : '');
   const best = bestOf(P, st);
@@ -451,12 +457,14 @@ function renderGarage() {
     act.appendChild(note);
   }
   const lv = free ? Object.fromEntries(UPGRADES.map(u => [u.id, MAX_LVL])) : P.upg?.[sel] || {};
-  $('#upgrades').innerHTML = UPGRADES.map(u => {
+  const rule = S.lobby?.settings.upgrades;
+  $('#upgrades').innerHTML = (rule === 'none' ? '<p class="hint warn">⚠ Isäntä on valinnut "Ei päivityksiä": viritykset eivät nyt vaikuta ajoon.</p>' : '') + UPGRADES.map(u => {
     const l = lv[u.id] || 0, cost = upgradeCost(sel, l);
     const pips = Array.from({ length: MAX_LVL }, (_, i) => `<i class="${i < l ? 'on' : ''}"></i>`).join('');
     const btn = !owned || free ? (free ? '<span class="max">⚡</span>' : '') : l >= MAX_LVL ? '<span class="max">MAX</span>'
       : `<button data-u="${u.id}" ${P.coins < cost ? 'disabled' : ''}><i class="coin"></i>${fmt(cost)}</button>`;
-    return `<div class="urow"><div><b>${u.name}</b><small>${u.desc}</small><div class="pips">${pips}</div></div>${btn}</div>`;
+    const info = `<small class="now">${upgradeInfo(sel, u.id, l)}</small>${l < MAX_LVL ? `<small class="next">➜ ${upgradeInfo(sel, u.id, l + 1)}</small>` : ''}`;
+    return `<div class="urow"><div><b>${u.name}</b><small>${u.desc}</small>${info}<div class="pips">${pips}</div></div>${btn}</div>`;
   }).join('');
   for (const b of document.querySelectorAll('#upgrades button')) b.onclick = () => send({ t: 'buy', kind: 'upg', v: sel, stat: b.dataset.u });
   renderAccessories();
@@ -524,11 +532,12 @@ $('#opt-spect').onchange = e => {
   localStorage.setItem(SPECT, e.target.checked ? '1' : '0');
   send({ t: 'spectator', on: e.target.checked });
 };
-// katsoja: napautus / nuolinäppäin vaihtaa seurattavaa pelaajaa
+// katsoja: napautus / nuolinäppäin vaihtaa seurattavaa pelaajaa; oletuksena pisimmällä oleva, joka on vielä ajossa
+const leadFirst = (a, b) => a.state.done - b.state.done || b.state.d - a.state.d;
 function cycleWatch(dir = 1) {
   const g = S.game;
   if (!g || g.car) return;
-  const list = ghostStates().sort((a, b) => b.state.d - a.state.d);
+  const list = ghostStates().sort(leadFirst);
   if (!list.length) return;
   let i = list.findIndex(gh => gh.id === g.watchId);
   if (i < 0) i = Math.max(0, list.findIndex(gh => gh.name === g.watchName)); // nyt ruudulla oleva
@@ -810,7 +819,7 @@ function finishRun(reason) {
   flushCoins();
   send({ t: 'done', dist: g.maxX, reason, r: g.round });
   sendState();
-  const txt = { crash: g.lava ? 'Paloit laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Kierros päättyi' }[reason];
+  const txt = { crash: g.lava ? 'Paloit laavaan!' : g.stuck ? 'Jäit katollesi!' : 'Kaaduit!', fuel: 'Bensa loppui!', finish: 'MAALISSA!', quit: 'Luovutit', last: 'Voitit!' }[reason];
   toast(txt, reason === 'finish' || reason === 'last' ? '#ffd54f' : '#ff7043', 3, true);
   if (reason === 'crash') snd.crash();
 }
@@ -958,7 +967,7 @@ function updateGame(dt, ghosts = []) {
       if (g.t3 && Math.abs(c.z - car.z) > car.hw + 0.55) continue;
       let hit = Math.hypot(c.x - car.x, c.y - car.y) < 1.4;
       for (const w of car.wh) if (Math.hypot(c.x - w.x, c.y - w.y) < w.r + 0.4) hit = true;
-      if (hit) { c.taken = true; addCoins(Math.round(c.v * (g.stage.coinMul || 1))); snd.coin(); }
+      if (hit) { c.taken = true; addCoins(Math.round(c.v * COIN_MUL * (g.stage.coinMul || 1))); snd.coin(); }
     }
     for (const f of g.P.fuel) {
       if (f.taken || Math.abs(f.x - car.x) > 3 || (g.t3 && Math.abs(f.z - car.z) > car.hw + 0.9)) continue;
@@ -1215,7 +1224,7 @@ function hud(g, ghosts) {
   // sijoitukset
   const rows = ghosts.map(gh => ({ name: gh.name, col: gh.col, d: gh.state.d, done: gh.state.done }));
   if (g.car) rows.push({ name: 'Sinä', col: g.col, d: g.maxX, done: g.done, me: true });
-  rows.sort((a, b) => b.d - a.d);
+  rows.sort((a, b) => (g.settings.mode === 'distance' ? a.done - b.done : 0) || b.d - a.d); // ajossa olevat ensin, kuten tuloksissa
   if (rows.length > 1 || !g.car) {
     let y = pad + 56 * sc;
     rows.slice(0, 8).forEach((r, i) => {
@@ -1376,7 +1385,7 @@ function step(now) {
     let target = null;
     if (g.car) target = { x: g.car.x, y: g.car.y, vx: g.car.vx, vy: g.car.vy };
     else {
-      const lead = ghosts.find(gh => gh.id === g.watchId) || ghosts.slice().sort((a, b) => b.state.d - a.state.d)[0];
+      const lead = ghosts.find(gh => gh.id === g.watchId) || ghosts.slice().sort(leadFirst)[0];
       g.watchName = lead?.name;
       if (lead) {
         const prev = g.lastLead || lead.state;

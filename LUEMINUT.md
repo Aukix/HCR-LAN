@@ -63,8 +63,8 @@ leveyttä ja mutkia – ja autoa ohjataan itse:
   ja ilmassa auto lentää suoraan, vaikka tie kääntyisi – hidasta ennen mutkaa.
 - Ruudun **maastoprofiili** näyttää mäet, hypyt ja oman auton asennon sivulta. Mutkanuoli muuttuu
   keltaiseksi tai punaiseksi, kun vauhtia on mutkaan liikaa.
-- **Ohjausapu** (⚙ Asetukset): *Vahva* seuraa tietä puolestasi (hyvä pienille kuskeille), *Normaali* auttaa
-  hieman, *Pois* = ohjaat mutkat kokonaan itse.
+- **Ohjausapu** (⚙ Asetukset) on oletuksena pois eli ohjaat mutkat itse. *Kevyt* auttaa hieman ja *Vahva* seuraa tietä
+  puolestasi (hyvä pienille kuskeille).
 - 3D-tilalla on omat ennätykset, koska rata on erilainen kuin sivukuvassa.
 
 ### Kallistusohjaus
@@ -86,10 +86,12 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 
 - **Pisin matka**: aja niin pitkälle kuin pääset. Kierros päättyy, kun kaadut (pää osuu maahan)
   tai bensa loppuu. Kun kaikki muut ovat ulkona (kaatuneet, bensa loppu tai
-  poistuneet), kierros päättyy myös viimeiseltä. Yksin aloitettu kierros jatkuu vapaasti.
+  poistuneet), kierros päättyy ja **viimeisenä ajossa ollut voittaa**. Muut järjestyvät ajetun matkan
+  mukaan. Yksin aloitettu kierros jatkuu vapaasti.
 - **Kisa maaliin**: ensimmäinen maalissa voittaa. Kaatuessa palaat edelliselle 100 metrin
   tarkistuspisteelle. Kolmannen epäonnistumisen jälkeen este ohitetaan.
-- **Viritä autoa**: alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
+- **Viritä autoa**: jokainen taso tuntuu, ja ensimmäiset eniten. *Moottori*: nopeus ja vääntö. *Jousitus*: auto ei pompi
+  hypyn jälkeen. *Renkaat*: pito, eikä muta hidasta. *Tankki*: bensa riittää. Autotalli näyttää, mitä seuraava taso antaa. Alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
   vaativat päivityksiä.
 - Kerää **kolikoita** ja **bensakanistereita**. Ilmassa jarru kallistaa eteenpäin.
   **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. Pohjassa pidetty kaasu ei keuli eikä kaada autoa,

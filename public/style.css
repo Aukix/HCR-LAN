@@ -211,3 +211,5 @@ body.m3d #btn-nitro { width: min(16vw, 150px); }
 /* kallistusohjaus: vasen reuna on vapaa, joten jarru on peukalon alla vasemmalla */
 body.m3d.st-tilt .pedal.brake { right: auto !important; left: max(14px, env(safe-area-inset-left)); height: min(46vh, 220px); }
 body.m3d.st-tilt .pedal { width: min(20vw, 180px); }
+.urow small.now { color: #cfd8dc; margin-top: 2px; } .urow small.next { color: #7CFC00; }
+.hint.warn { color: #ffb300; font-weight: 700; }

@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES, START_COINS,
+  VEHICLES, STAGES, UPGRADES, MAX_LVL, COLORS, MODES, VIEWS, UPGRADE_RULES, RACE_LENGTHS, TROPHY_REWARDS, upgradeCost, ACCESSORIES, START_COINS, WIN_MIN,
 } from './public/shared/data.js';
 import { makeQR, qrToText } from './public/shared/qr.js';
 import { getCert } from './cert.js';
@@ -297,8 +297,10 @@ const thisRound = m => m.r == null || m.r === room.round;
 function checkLast() {
   if (room.phase !== 'running' || room.settings.mode !== 'distance' || room.started < 2) return; // myös poistuneet ovat ulkona
   const left = room.parts.map(id => players.get(id)).filter(p => p && !p.done);
-  if (left.length !== 1 || left[0].lastCall === room.round) return;
+  if (left.length !== 1) return;
   const p = left[0], round = room.round;
+  p.survivor = round; // viimeinen ajossa = voittaja, vaikka joku muu olisi ehtinyt pidemmälle
+  if (p.lastCall === round || p.dist < WIN_MIN) return; // saa ajaa vielä palkintorajan yli, jos muut kaatuivat heti alussa
   p.lastCall = round;
   p.ws.send({ t: 'last' });
   setTimeout(() => { if (room.phase === 'running' && room.round === round && !p.done && players.has(p.id)) finishPlayer(p, p.dist, 'last'); }, 5000);
@@ -314,7 +316,12 @@ function checkRoundEnd(force = false) {
     id: p.id, name: p.name, color: p.color, vehicle: p.raceVeh || vehOf(p), // millä ajettiin, ei mikä on nyt valittuna
     dist: Math.round(p.dist), time: p.time, reason: p.done ? p.reason : 'kesken', coins: p.coinsRound, bonus: 0,
   }));
+  // Pisin matka: voittaja on viimeisenä ajossa ollut (isännän lopettaessa ajossa olevista pisimmällä oleva), muut matkan mukaan
+  const alive = race || room.started < 2 ? [] : active.filter(p => p.survivor === room.round || !p.done).sort((a, b) => (b.survivor === room.round) - (a.survivor === room.round) || b.dist - a.dist);
+  const winner = alive[0]?.id;
+  if (alive[0]?.survivor === room.round) list.find(r => r.id === winner).reason = 'last';
   list.sort((a, b) => {
+    if (a.id === winner || b.id === winner) return a.id === winner ? -1 : 1;
     if (race) {
       const af = a.time != null, bf = b.time != null;
       if (af && bf) return a.time - b.time;
@@ -323,7 +330,7 @@ function checkRoundEnd(force = false) {
     return b.dist - a.dist;
   });
   // Bonukset ja pokaali vain oikeasti ajaneille (vähintään 100 m tai maalissa)
-  const ok = r => r.dist >= 100 || r.reason === 'finish';
+  const ok = r => r.dist >= WIN_MIN || r.reason === 'finish';
   if (list.length >= 2) {
     const bonus = [300, 150, 75];
     list.forEach((r, i) => {
@@ -534,7 +541,11 @@ function onConnect(ws, local = false) {
       case 'st':
         if (room.phase === 'running' && thisRound(m) && room.parts.includes(p.id) && Array.isArray(m.s) && m.s.length < 40 && m.s.every(Number.isFinite)) {
           p.state = m.s; p.stAt = Date.now();
-          if (!p.done) p.dist = Math.max(p.dist, Math.min(1e6, Number(m.d) || 0));
+          if (!p.done) {
+            const was = p.dist;
+            p.dist = Math.max(p.dist, Math.min(1e6, Number(m.d) || 0));
+            if (was < WIN_MIN && p.dist >= WIN_MIN) checkLast();
+          }
         }
         break;
       case 'bump': { // tönäisy: välitetään sille, johon osuttiin (vain lähekkäin olevien ajajien kesken)
