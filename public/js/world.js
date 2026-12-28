@@ -373,11 +373,11 @@ export class Pickups {
 // ---------------- ajoneuvo ----------------
 const SUB_HZ = 600;
 // Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
-// gas/brake = kuinka nopeasti kaasu/jarru alkaa kääntää, hold = pyörimisnopeus kaasu pohjassa, flip = kun kaasu painetaan
-// vasta ilmassa (voltti), nose = jarrulla (osuuksina auton airMax-arvosta),
-// ease = kuinka paljon pohjassa pidetyn kaasun pyöritys hidastuu, kun keula on jo korkealla, free = pyörimisen
-// rauhoittuminen (1/s), kun kumpaakaan poljinta ei paineta ilmassa
-export const AIR = { gas: 1.6, brake: 1.0, hold: 0.32, flip: 0.85, nose: 0.8, ease: 0.9, free: 1.8, rate: 8, wheel: 0.35, r0: 0.0, r1: 0.06 };
+// gas/brake = kuinka nopeasti kaasu/jarru alkaa kääntää. Kaasu pohjassa keula nousee heti rauhallisesti (hold), ja kun
+// kaasua on pidetty ilmassa s0…s1 sekuntia, pyöriminen kiihtyy loivasti (flip): pikkupompuissa se ei kaadu, mutta isossa
+// hypyssä voltti syntyy ilman uutta painallusta. nose = jarrulla (nopeudet osuuksina auton airMax-arvosta),
+// free = pyörimisen rauhoittuminen (1/s), kun kumpaakaan poljinta ei paineta ilmassa
+export const AIR = { gas: 1.6, brake: 1.0, hold: 0.32, flip: 1.5, s0: 0.4, s1: 1.4, nose: 0.8, free: 1.8, rate: 8, wheel: 0.35, r0: 0.0, r1: 0.06 };
 // Jousituspäivityksen teho laskeutumisen jälkeen: pull = lisäpaino pompussa, turn = keinunnan vaimennus (1/s)
 export const SOAK = { pull: 2.2, turn: 5 };
 // Keulimisen hillintä: ground = vääntöreaktion osuus maassa kaasulla, cut = vedon kevennys keulan noustessa,
@@ -402,7 +402,7 @@ export class Car {
     this.g = st.gravity;
     this.airG = st.airG ?? AIR_GRAVITY;
     this.soak = params.soak || 0; this.mud = params.mud ?? 1; this.settle = 0; this.flew = 0;
-    this.fresh = 0; this.airOn = 0; this.righting = false;
+    this.spinT = 0; this.righting = false;
     this.gScale = Math.min(1, this.g / 9.81);
     this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
     this.drag = st.drag || 0;
@@ -498,11 +498,8 @@ export class Car {
     // hyppyristä ja laavakuopan yli on tarkoituskin lentää: siellä jousitus ei paina autoa maahan
     const S = this.T.stage;
     if (this.settle > 0 && ((S.pits && (this.T.pitAt(this.x) || this.T.pitAt(this.x + 4))) || (S.ramps && (this.T.rampAt(this.x) || this.T.rampAt(this.x + 4))))) this.settle = 0;
-    // painettiinko kaasu (1) tai jarru (-1) vasta ilmassa?
-    const dir = Math.sign(air), t = this.airTime || 0;
-    if (dir !== this.fresh || t < 0.03) this.fresh = 0;
-    if (dir && dir !== this.airOn && t > 0.06) this.fresh = dir;
-    this.airOn = dir;
+    // kuinka kauan kaasua on pidetty ilmassa
+    this.spinT = this.groundedAny ? 0 : Math.max(0, (this.spinT || 0) + (air > 0 ? dt : -2 * dt));
     this.nose(gas > 0 || air > 0);
     for (let i = 0; i < n; i++) {
       if (tr) this.hitches();
@@ -523,14 +520,13 @@ export class Car {
   }
   // Kerran kehyksessä: kuinka paljon keula on ylhäällä maahan nähden
   nose(on) {
-    this.pull = this.slow = 1; this.calm = this.down = 0;
+    this.pull = 1; this.calm = this.down = 0;
     if (!on || !this.wh.length) return;
     let f = this.wh[0], r = f;
     for (const w of this.wh) { if (w.ax > f.ax) f = w; if (w.ax < r.ax) r = w; }
     if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
     const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
     this.pull = 1 - WHEELIE.cut * clamp((rel - 0.08) / 0.35, 0, 1);
-    this.slow = 1 - AIR.ease * clamp((rel - 0.5) / 0.5, 0, 1);
     this.calm = rel > 0.05 && this.w > 0 && this.groundedAny ? WHEELIE.damp : 0;
     this.down = this.groundedAny && rel < 1.8 ? WHEELIE.down * clamp((rel - 0.2) / 0.4, 0, 1) : 0;
   }
@@ -612,7 +608,7 @@ export class Car {
       const roof = this.righting;
       // kaasu nostaa keulaa heti, mutta tasaisen rauhallisesti; pyöriminen ei kiihdy hallitsemattomaksi
       const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake);
-      const lim = roof ? 0.9 + 2.1 * clamp((0.7 - c) / 0.7, 0, 1) : p.airMax * (dir < 0 ? AIR.nose : this.fresh === 1 ? AIR.flip : AIR.hold * this.slow), v = dir * this.w;
+      const lim = roof ? 0.9 + 2.1 * clamp((0.7 - c) / 0.7, 0, 1) : p.airMax * (dir < 0 ? AIR.nose : AIR.hold + (AIR.flip - AIR.hold) * smooth01((this.spinT - AIR.s0) / (AIR.s1 - AIR.s0))), v = dir * this.w;
       if (dir && k > 0 && v < lim) tq += dir * acc * this.I * k;
       else if (v > lim && (dir > 0 || roof)) tq -= dir * (v - lim) * AIR.rate * this.I * k; // liian vauhdikas pyörintä rauhoittuu
     }

@@ -106,8 +106,9 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   hypyn jälkeen. *Renkaat*: pito, eikä muta hidasta. *Tankki*: bensa riittää. Autotalli näyttää, mitä seuraava taso antaa. Alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
   vaativat päivityksiä.
 - Kerää **kolikoita** ja **bensakanistereita**.
-- **Ilmassa** kaasu nostaa keulaa heti, mutta rauhallisesti. Jarru laskee keulaa, ja kun päästää molemmat, auto rauhoittuu.
-  **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. **Etuvoltti:** paina jarrua.
+- **Ilmassa** kaasu nostaa keulaa heti, ja kun kaasua pitää pohjassa, auto lähtee pyörimään ympäri = **takavoltti**.
+  Kun kaasun päästää, pyöriminen rauhoittuu. Jarru laskee keulaa, ja pohjassa pidettynä se tekee **etuvoltin**.
+  Isoissa hypyissä kaasua kannattaa siis hellittää ajoissa.
 - **Rata vaikeutuu matkan myötä**: mäet jyrkkenevät, kuopat levenevät ja mutkat tiukkenevat. Matkan varrella tulee mukaan myös
   uusia esteitä, joista peli varoittaa ensimmäisellä kerralla: töyssyt, ojat, hajoavat kasat (heinäpaalit, tynnyrit, lumiukot…),
   tietä ylittävät eläimet (lehmät, hirvet, porot, kamelit…) sekä vyöryvät kivet, pallot ja renkaat. Esteen voi väistää,

@@ -1153,9 +1153,9 @@ function updateGame(dt, ghosts = []) {
     if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
       // vinkki voltista (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
-      if (g.airT > 0.6 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
+      if (g.airT > 0.6 && gas && !g.tipped && OPT.hints && S.flipTips < 3) {
         g.tipped = true; localStorage.setItem('mm_fliptips', ++S.flipTips);
-        toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen – JARRU laskee keulan' : 'Voltti: päästä kaasu ja paina uudelleen – jarru laskee keulan', '#80d8ff', 2.2);
+        toast(isTouch ? 'KAASU pohjassa = voltti – päästä tai JARRUTA, niin keula laskee' : 'Kaasu pohjassa = voltti – päästä tai jarruta, niin keula laskee', '#80d8ff', 2.2);
       }
     } else {
       if (g.airT > 0.3 && !car.crashed) {
