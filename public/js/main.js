@@ -3,7 +3,7 @@ import {
   WEATHER,
   STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, MODE_INFO, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
-  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME, ROOF_HITS, COIN_MUL, upgradeInfo,
+  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, airBonus, ROOF_TIME, ROOF_HITS, COIN_MUL, upgradeInfo,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
 import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, nudge, advance } from './track3d.js';
@@ -1172,10 +1172,10 @@ function updateGame(dt, ghosts = []) {
           if (flips >= 3 || g.combo >= 6) send({ t: 'ev', text: `${name}! Kerroin x${g.combo}` });
           g.comboT = COMBO_TIME;
         }
-        if (g.airT > (car.airG > 1 ? 1.1 : 1.5)) {
-          const bonus = Math.round(g.airT * 10) * 2;
+        const bonus = airBonus(g.T.stageId, g.airT);
+        if (bonus) {
           addCoins(bonus);
-          toast(`Ilmalento ${g.airT.toFixed(1)} s +${bonus}`, '#80d8ff', 1.6);
+          toast(`Ilmalento ${g.airT.toFixed(1)} s +${bonus}`, '#80d8ff', g.airT < 1 ? 1.1 : 1.6);
         }
       }
       g.airT = 0; g.airRot = 0;

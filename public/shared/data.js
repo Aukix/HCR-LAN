@@ -202,6 +202,13 @@ export const STAGES = {
   },
 };
 
+// Ilmalennon palkkio kolikoina (0 = liian lyhyt). Raja on kentän mukaan: suolla hypyt ovat lyhyitä, kevyessä painovoimassa pitkiä.
+const AIR_MIN = { suo: 0.4, karkkimaa: 0.9, mars: 0.9, kuu: 1.5 }, AIR_MIN_STD = 0.5;
+export function airBonus(stageId, t) {
+  const min = AIR_MIN[stageId] ?? AIR_MIN_STD;
+  return t < min ? 0 : Math.round(t * 10) * (min > 1 ? 2 : 3);
+}
+
 // Matkan varrella mukaan tulevat uudet esteet (shared/hazards.js)
 for (const k in STAGES) { STAGES[k].later = LATER[k] || null; if (LATER[k]) STAGES[k].obst ||= {}; }
 

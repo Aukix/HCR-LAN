@@ -118,6 +118,8 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   Kolmannella kerralla **katto hajoaa**: sen jälkeen auto on kuin avoauto, ja seuraava kaatuminen päättää ajon. Uudella kierroksella katto on taas ehjä.
   Avoimissa ajoneuvoissa pää on yhä suojattava.
 - **Aloitusraha**: jokainen pelaaja saa 1 000 kolikkoa.
+- **Ilmalennot** tuovat kolikoita joka kentässä: noin puolen sekunnin hypystä 15, sekunnin hypystä 30. Kuussa ja muissa kevyen painovoiman
+  kentissä lennon pitää olla pidempi.
 - **Volttikerroin**: jokainen voltti antaa 25 kolikkoa × kerroin, ja kerroin nousee voltti
   voltilta (enintään x6). Kerroin säilyy, jos teet seuraavan voltin 4,5 s:n kuluessa
   laskeutumisesta. Kuussa MX-pyörällä kerroin nousee helposti!
