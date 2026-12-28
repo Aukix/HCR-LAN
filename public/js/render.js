@@ -1,5 +1,6 @@
 // Piirtäminen: tausta, maasto, ajoneuvot, esineet ja HUD.
 import { weather2 } from './weather.js';
+import { drawHazards } from './hazards2d.js';
 import { hash32 } from './world.js';
 import { VEHICLES } from '../shared/data.js';
 import { drawVehicle, drawPreview } from './art.js';
@@ -614,6 +615,7 @@ export class Renderer {
     this.deco(T, stage, x0, x1);
     this.terrain(T, stage, x0, x1);
     this.obstacles(T, stage, x0, x1, world);
+    if (world.haz) drawHazards(ctx, world.haz, false, world.time);
     this.signs(T, x0, x1, labels);
     if (world.mode === 'race' && world.raceLen < x1 + 10) this.finish(T, world.raceLen);
     if (P) this.pickups(P, x0, x1, world.time);
@@ -624,6 +626,7 @@ export class Renderer {
       labels.push([g.state.x, g.state.y + 2.2, g.name, g.tag || '#fff', 0.42, true]);
     }
     if (world.me) { drawVehicle(ctx, world.me.vid, world.me.col, world.me.state, 1, world.me.look); this.shield(world.me, world.time); }
+    if (world.haz) drawHazards(ctx, world.haz, true, world.time);
     this.drawParticles(dt);
     for (const q of world.holes || []) { const y = T.height(q.x); ctx.beginPath(); ctx.ellipse(q.x, y - 0.1, 2.3, 0.5, 0, 0, 7); ctx.fillStyle = '#0f3f5e'; ctx.fill(); ctx.strokeStyle = '#f4fbff'; ctx.lineWidth = 0.12; ctx.stroke(); }
     if (stage.night) this.night(world, stage.night);

@@ -16,6 +16,7 @@ import { makeQR } from '../shared/qr.js';
 import { CUP_LENGTHS, TEAM_RULES, TEAMS } from '../shared/cup.js';
 import { BOX_RULES } from '../shared/items.js';
 import { itemPlay } from './itemplay.js';
+import { Hazards } from './hazards.js';
 import { TUNE, NO_LOOK, tuneItem } from '../shared/tune.js';
 
 const $ = s => document.querySelector(s);
@@ -852,10 +853,12 @@ function startGame(m, spectate) {
     coinsRun: 0, coinsPending: 0, coinSendT: 1, maxX: 0, done: false, endT: 0, endReason: null,
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
     meteors: [], meteorDone: new Set(), craterHits: new Map(),
-    gear: me?.gear || [], itemsOk: !!me?.items, holes: [], nitroT: 0, reviveX: null,
+    gear: me?.gear || [], itemsOk: !!me?.items, holes: [], haz: null, nitroT: 0, reviveX: null,
     best: bestOf(S.profile, st),
   };
   S.game.team = me?.team ?? null;
+  S.game.haz = new Hazards(S.game.T);
+  if (S.game.car) S.game.box ||= carBox(S.game.vid, VEHICLES[S.game.vid], dims(S.game.vid));
   IT.start(S.game, !!st.boxes);
   requestAnimationFrame(placeItem);
   V3.particles = [];
@@ -929,6 +932,7 @@ function trail(look, s, vx, z) {
   const col = t.cols ? t.cols[Math.floor(Math.random() * t.cols.length)] : ['#ff4d4d', '#ffb13d', '#fff04d', '#4dff7c', '#4dc3ff', '#8c5bff'][Math.floor(hue * 6)];
   fx(s.x - 1.5 * c, s.y - 1.5 * n + 0.1, vx * 0.12, look.trail === 'liekki' ? 1.2 : 0.8 + Math.random() * 1.4, col, 0.13 + Math.random() * 0.09, look.trail === 'liekki' ? 0.45 : 1, z + (Math.random() - 0.5) * 0.7);
 }
+const HAZ = { toast, snd, vib, fx, bump: v => { if (S.game.v3) V3.bump(v); } };
 const FELL = { lava: ['Paloit laavaan!', 'Laavaan!'], water: ['Upposit!', 'Molskis!'], gap: ['Putosit katolta!', 'Putosit!'] };
 function splash(car) { for (let i = 0; i < 34; i++) fx(car.x + (Math.random() - 0.5) * 3, car.y + 0.2, car.vx * 0.2 + (Math.random() - 0.5) * 5, 3 + Math.random() * 5, i % 3 ? '#e1f5fe' : '#81d4fa', 0.14 + Math.random() * 0.1, 0.9); }
 const sunk = g => (g.sinkT ? Math.min(2.4, g.sinkT * 1.7) : 0); // kuinka syvällä uppoava auto on
@@ -1131,10 +1135,10 @@ function updateGame(dt, ghosts = []) {
     // ilmalennot, voltit ja kerroin
     if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
-      // vinkki: pohjassa pidetty kaasu ei tee volttia (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
+      // vinkki voltista (enintään 3 kertaa laitetta kohti, kunnes ensimmäinen voltti onnistuu)
       if (g.airT > 0.6 && gas && !car.fresh && !g.tipped && OPT.hints && S.flipTips < 3) {
         g.tipped = true; localStorage.setItem('mm_fliptips', ++S.flipTips);
-        toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen' : 'Voltti: päästä kaasu ja paina uudelleen', '#80d8ff', 2.2);
+        toast(isTouch ? 'Voltti: päästä KAASU ja paina uudelleen – JARRU laskee keulan' : 'Voltti: päästä kaasu ja paina uudelleen – jarru laskee keulan', '#80d8ff', 2.2);
       }
     } else {
       if (g.airT > 0.3 && !car.crashed) {
@@ -1161,6 +1165,7 @@ function updateGame(dt, ghosts = []) {
       if (g.combo > 1) { g.comboT -= dt; if (g.comboT <= 0) { g.combo = 1; toast('Kerroin nollautui', '#bbb', 1); } }
     }
     // laava
+    if (canDrive && !car.crashed && !(g.safeT > 0)) g.haz.update(g, car, g.box, g.it.shield > 0, HAZ);
     // heikko jää: hidas auto painaa sen rikki (seisten ~1,7 s, yli 8 m/s ei koskaan)
     const wi = g.stage.weak && canDrive && car.groundedAny ? g.T.weakAt(car.x) : null;
     if (wi) {
@@ -1540,6 +1545,9 @@ function step(now) {
     };
     if (car && !g.done && !car.crashed) trail(g.look, car, car.vx, car.z || 0);
     for (const gh of ghosts) if (!gh.state.done) trail(gh.look, gh.state, gh.state.vx, gh.state.z);
+    const hx = car?.x ?? (ghosts.find(gh => gh.name === g.watchName)?.state.x || 0);
+    world.haz = g.stage.later ? g.haz.near(hx - (g.v3 ? 14 : 32), hx + (g.v3 ? 150 : 40)) : null;
+    for (const h of world.haz || []) g.haz.place(h, g.time);
     world.holes = g.holes; const wxAt = car || ghosts.find(gh => gh.name === g.watchName)?.state;
     if (wxAt) weather(g, wxAt.x, dt); world.flash = g.flash;
     const fr = g.it.frost > 0 ? '1' : '0';

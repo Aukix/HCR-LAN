@@ -25,12 +25,18 @@ export function noise(x, s) {
 export const smooth01 = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-// Vaikeutuminen pitkällä matkalla: 0 ennen 2500 m, ~1 kun 6000 m, jatkaa hitaasti kasvuaan (max 1.6)
+// Vaikeutumisen tahti: mäet, kuopat ja esteet kasvavat kuin matkaa olisi takana PACE-kertainen määrä.
+// Kentän oma pace hidastaa tai nopeuttaa sitä (esim. Karkkimaa pienimmille).
+export const PACE = { k: 2.2 };
+export const hardX = (st, x) => x * PACE.k * (st.pace ?? 1);
+// Vaikeutuminen pitkällä matkalla (vaikeusmetreinä): 0 ennen 2500, ~1 kun 6000, jatkaa hitaasti kasvuaan (max 1.6)
 export const LATE = { start: 2500, len: 3500, big: 0.3, mid: 0.8, small: 1.6 };
 export function lateHard(x) {
   return smooth01((x - LATE.start) / LATE.len) + Math.min(0.6, Math.max(0, x - LATE.start - LATE.len) / 8000);
 }
 
+// Töyssyt (kolme aaltoa) ja oja: koko tien levyisiä
+export const waveH = (o, x) => { const t = (x - o.c) / o.w + 0.5; return t <= 0 || t >= 1 ? 0 : o.type === 'hump' ? o.h * (0.5 - 0.5 * Math.cos(t * 6 * Math.PI)) : -o.h * Math.min(smooth01(t / 0.42), smooth01((1 - t) / 0.58)); }; // ojan nousureuna on loivempi
 export const OBST_SEG = 28, BOG_DRAG = 4.5;
 // Suonsilmän syvyys kohdassa x: loiva painanne, jonka poistumisreuna on loivempi – auto vajoaa ja nousee pehmeästi eikä pomppaa
 export const bogDip = (o, x) => o.h * 0.6 * Math.min(smooth01((x - o.a) / (o.w * 0.4)), smooth01((o.b - x) / (o.w * 0.6)));
@@ -52,7 +58,7 @@ export class Terrain {
     if (x < -6) { const d = -6 - x; return this.base(-6) + d * d * 0.3 + d * 0.4; }
     const st = this.stage;
     let h = 0;
-    const xp = Math.max(0, x);
+    const xp = hardX(st, Math.max(0, x));
     const L = lateHard(xp) * (st.late ?? 1), last = st.octaves.length - 1;
     st.octaves.forEach((o, k) => {
       // pitkällä matkalla: isot mäet hieman isommiksi, keskikokoiset jyrkemmiksi, pinta kuoppaisemmaksi
@@ -80,7 +86,7 @@ export class Terrain {
   pitSpan(k) { // paikka ja leveys ilman korkeuksia
     const r = this.stage.pits, bridge = !!r.bridge && hash32(k, this.seed + 78) < r.bridge;
     const a = r.start + k * r.every + r.kick + 20 + hash32(k, this.seed + 77) * (r.every - r.kick - 60);
-    return { a, bridge, w: bridge ? r.bw0 + hash32(k, this.seed + 79) * (r.bw1 - r.bw0) : Math.min(r.wMax, r.w0 + a * r.wInc) };
+    return { a, bridge, w: bridge ? r.bw0 + hash32(k, this.seed + 79) * (r.bw1 - r.bw0) : Math.min(r.wMax, r.w0 + hardX(this.stage, a) * r.wInc) };
   }
   pitK(k) {
     const pc = (this.pitCache ||= new Map());
@@ -158,14 +164,18 @@ export class Terrain {
     let o = null;
     const r = (n) => hash32(k * 7 + n, this.seed + 4049);
     const c = k * OBST_SEG + 7 + r(1) * (OBST_SEG - 14);
-    const grow = Math.min(1.7, 0.55 + c / 2500); // enemmän ja isompia matkan myötä
+    const hc = hardX(this.stage, c), grow = Math.min(1.7, 0.55 + hc / 2500); // enemmän ja isompia matkan myötä
     const types = Object.entries(cfg).filter(([t]) => t !== 'bridge' && t !== 'meteor'), nearWeak = this.stage.weak && (this.weakAt(c - 5) || this.weakAt(c + 5));
-    let roll = r(2), pick = null;
-    for (const [t, p] of types) { const pp = p * grow; if (roll < pp) { pick = t; break; } roll -= pp; }
+    // matkan varrella avautuvat uudet lajit; alussa harvassa, sitten tiheämmin
+    const list = types.map(([t, p]) => [t, p * grow]);
+    for (const [t, from, p, skin] of this.stage.later || []) if (c > from) list.push([t, p * Math.min(1.3, 0.7 + (c - from) / 900), skin]);
+    const tot = list.reduce((q, e) => q + e[1], 0), fit = Math.min(1, 0.82 / (tot || 1));
+    let roll = r(2), pick = null, skin = null;
+    for (const [t, p, sk] of list) { if (roll < p * fit) { pick = t; skin = sk; break; } roll -= p * fit; }
     const nearRamp = this.stage.ramps && (this.rampAt(c - 10) || this.rampAt(c) || this.rampAt(c + 10));
     const nearPit = this.stage.pits && (this.pitAt(c - 12) || this.pitAt(c) || this.pitAt(c + 12));
     if (pick && !nearRamp && !nearPit && !nearWeak) {
-      const big = Math.min(1.5, 0.8 + c / 5000) * (0.85 + r(3) * 0.3);
+      const big = Math.min(1.5, 0.8 + hc / 5000) * (0.85 + r(3) * 0.3);
       switch (pick) {
         case 'rock': o = { type: 'rock', c, w: (1.4 + r(4) * 0.9) * big, h: (0.32 + r(5) * 0.35) * big, v: r(6) }; break;
         case 'ice': o = { type: 'ice', c, w: (1.5 + r(4) * 1.0) * big, h: (0.35 + r(5) * 0.35) * big, v: r(6) }; break;
@@ -173,6 +183,9 @@ export class Terrain {
         case 'vent': o = { type: 'vent', c, w: 1.5 + r(4) * 0.8, h: 0.4 + r(5) * 0.25, v: r(6) }; break;
         case 'jelly': o = { type: 'jelly', c, w: 5 + r(4) * 2.5, h: 0.65 + r(5) * 0.3, v: r(6) }; break;
         case 'stump': o = { type: 'stump', c, w: 0.95, h: 0.5 + r(5) * 0.25 * big, v: r(6) }; break;
+        case 'hump': o = { type: 'hump', c, w: 6.6, h: (0.17 + r(5) * 0.1) * Math.min(1.2, big), v: r(6) }; break;
+        case 'ditch': o = { type: 'ditch', c, w: 2.8 + r(4) * 1.2, h: (0.4 + r(5) * 0.22) * Math.min(1.25, big), v: r(6) }; break;
+        case 'soft': case 'animal': case 'roller': o = { type: pick, skin, c, w: 2, h: 1, v: r(6) }; break;
         case 'crater': o = { type: 'crater', c, w: (6.5 + r(4) * 3.5) * Math.min(1.3, big), h: 0.9 + r(5) * 0.7, rim: 0.35 + r(7) * 0.25,
           meteor: r(8) < (cfg.meteor || 0), v: r(6) }; break;
         case 'bog': {
@@ -210,6 +223,7 @@ export class Terrain {
       case 'stump': case 'vent':
         return au < 1 ? o.h * Math.pow(1 - Math.pow(au, 4), 0.5) : 0;
       case 'jelly': return au < 1 ? o.h * (1 - u * u) : 0;
+      case 'hump': case 'ditch': return waveH(o, x);
       case 'crater': // kuoppa + reunavallit
         return (au < 1 ? -o.h * (1 - u * u) : 0) + o.rim * Math.exp(-(((au - 1) / 0.28) ** 2));
       case 'bog': {
@@ -338,7 +352,7 @@ export class Pickups {
       if (pit) x = pit.b + 5; // ei kuoppaan
       this.fuel.push({ x, y: this.t.height(x) + 0.6, taken: false });
       this.fi++;
-      this.nextFuel += Math.min(700, 220 + 30 * this.fi) + this.rf() * 40; // väli kasvaa hitaasti 220 m → 700 m
+      this.nextFuel += Math.min(700, 220 + 42 * this.fi) + this.rf() * 40; // väli kasvaa hitaasti 220 m → 700 m
     }
     while (this.nextCoin < upTo) {
       const x0 = this.nextCoin;
@@ -358,14 +372,19 @@ export class Pickups {
 // ---------------- ajoneuvo ----------------
 const SUB_HZ = 600;
 // Ilmaohjauksen säätö: kaasu/jarru-kiihtyvyys, maksimipyörimisnopeus ja pyörien reaktion osuus ilmassa
-export const AIR = { gas: 1.3, brake: 1.2, lim: 1.0, wheel: 0.35, r0: 0.05, r1: 0.12 };
+// gas/brake = kuinka nopeasti kaasu/jarru alkaa kääntää, hold = pyörimisnopeus kaasu pohjassa, flip = kun kaasu painetaan
+// vasta ilmassa (voltti), nose = jarrulla (osuuksina auton airMax-arvosta),
+// ease = kuinka paljon pohjassa pidetyn kaasun pyöritys hidastuu, kun keula on jo korkealla, free = pyörimisen
+// rauhoittuminen (1/s), kun kumpaakaan poljinta ei paineta ilmassa
+export const AIR = { gas: 1.6, brake: 1.0, hold: 0.32, flip: 0.85, nose: 0.8, ease: 0.9, free: 1.8, rate: 8, wheel: 0.35, r0: 0.0, r1: 0.06 };
 // Jousituspäivityksen teho laskeutumisen jälkeen: pull = lisäpaino pompussa, turn = keinunnan vaimennus (1/s)
 export const SOAK = { pull: 2.2, turn: 5 };
 // Keulimisen hillintä: ground = vääntöreaktion osuus maassa kaasulla, cut = vedon kevennys keulan noustessa,
-// h0/h1 = korkeus (m), jossa kaasun ilmaohjaus alkaa / on täysi. Pohjassa pidetty kaasu ei ole volttikäsky: se vain nostaa
-// nokan maan suuntaiseksi. Ilmassa uudelleen painettu kaasu kääntää autoa = voltti.
-export const WHEELIE = { ground: 0.25, cut: 0.85, h0: 0.5, h1: 1.6, damp: 7 };
+// damp = keulan nousun vaimennus maassa, down = kuinka tiukasti pystyyn laskeutunut auto palaa pyörilleen (rad/s²). Ilmassa kaasu nostaa keulaa heti, mutta rauhallisesti.
+export const WHEELIE = { ground: 0.25, cut: 0.85, damp: 7, down: 16 };
 const PERP_W = 230; // jousituksen sivuttaistuen jäykkyys (rad/s)
+// Junan vakaus: vaunut eivät saa heittää veturia nurin (steady = keinunnan vaimennus 1/s, max = suurin vetovoima painoon nähden)
+export const TRAIN = { steady: 3, max: 60 };
 const HITCH_K = 1.2e6, HITCH_C = 12000, HITCH_ANG = 0.65; // perävaunujen kytkin
 
 function trailerParams(td) {
@@ -382,7 +401,7 @@ export class Car {
     this.g = st.gravity;
     this.airG = st.airG ?? AIR_GRAVITY;
     this.soak = params.soak || 0; this.mud = params.mud ?? 1; this.settle = 0; this.flew = 0;
-    this.fresh = 0; this.airOn = 0;
+    this.fresh = 0; this.airOn = 0; this.righting = false;
     this.gScale = Math.min(1, this.g / 9.81);
     this.mu = st.grip * params.grip * ((params.stageGrip || {})[terrain.stageId] || 1);
     this.drag = st.drag || 0;
@@ -404,13 +423,13 @@ export class Car {
     // katolta pyörilleen: riittävä vääntö nostaa auton päänsä yli painovoimasta ja pituudesta riippumatta
     this.rollAcc = this.cab ? ((def.trailers ? 3 : 2.1) * this.m * this.g * Math.max(...def.hull.map(q => Math.abs(q[0])))) / this.I : 0;
     this.slick = 1; this.grab = 1; this.boing = 0; this.boinged = false; // slick: öljy, grab: öljy × sää, boing: hyytelön pomppu
-    this.pull = this.lift = 1; this.calm = 0;
+    this.pull = 1; this.calm = 0;
     this.ex = [0, 0, 0]; this.push = [0, 0]; // ex: vaunujen kytkimet, push: ilokaasu
     this.trailers = (def.trailers || []).map(td => new Car({ ...td, crash: [] }, trailerParams(td), terrain, x));
     this.place(x);
   }
   place(x) {
-    const T = this.T;
+    const T = this.T; this.righting = false;
     const s = T.slope(x);
     this.a = Math.atan(s);
     let maxDrop = 0;
@@ -446,7 +465,9 @@ export class Car {
       const rbx = hb[0] * cb - hb[1] * sb, rby = hb[0] * sb + hb[1] * cb;
       const dx = b.x + rbx - (a.x + rax), dy = b.y + rby - (a.y + ray);
       const vx = (b.vx - b.w * rby) - (a.vx - a.w * ray), vy = (b.vy + b.w * rbx) - (a.vy + a.w * rax);
-      const Fx = -HITCH_K * dx - HITCH_C * vx, Fy = -HITCH_K * dy - HITCH_C * vy;
+      let Fx = -HITCH_K * dx - HITCH_C * vx, Fy = -HITCH_K * dy - HITCH_C * vy;
+      const F = Math.hypot(Fx, Fy), lim = TRAIN.max * 9.81 * b.m;
+      if (F > lim) { Fx *= lim / F; Fy *= lim / F; }
       b.ex[0] += Fx; b.ex[1] += Fy; b.ex[2] += rbx * Fy - rby * Fx;
       a.ex[0] -= Fx; a.ex[1] -= Fy; a.ex[2] -= rax * Fy - ray * Fx;
       const da = b.a - a.a, ex = Math.abs(da) - HITCH_ANG;
@@ -490,17 +511,18 @@ export class Car {
     this.groundedAny = g; this.hullAny = hc;
     this.roofed = this.cab && (hc || g) && Math.cos(this.a) < 0.3; // katollaan tai pystyssä nokallaan
   }
-  // Kerran kehyksessä: kuinka paljon keula on ylhäällä maahan nähden ja kuinka korkealla alin pyörä on
+  // Kerran kehyksessä: kuinka paljon keula on ylhäällä maahan nähden
   nose(on) {
-    this.pull = this.lift = 1; this.calm = 0;
+    this.pull = this.slow = 1; this.calm = this.down = 0;
     if (!on || !this.wh.length) return;
-    let f = this.wh[0], r = f, low = Infinity;
-    for (const w of this.wh) { if (w.ax > f.ax) f = w; if (w.ax < r.ax) r = w; low = Math.min(low, w.y - w.r - this.T.height(w.x)); }
+    let f = this.wh[0], r = f;
+    for (const w of this.wh) { if (w.ax > f.ax) f = w; if (w.ax < r.ax) r = w; }
     if (f === r || Math.cos(this.a) < 0.2) return; // selällään: täysi ohjaus takaisin pyörille
     const rel = Math.atan2(Math.sin(this.a), Math.cos(this.a)) - Math.atan((this.T.height(f.x) - this.T.height(r.x)) / Math.max(0.3, f.x - r.x));
     this.pull = 1 - WHEELIE.cut * clamp((rel - 0.08) / 0.35, 0, 1);
-    if (rel + this.w * 0.35 > -0.05) this.lift = this.fresh !== 1 ? 0 : clamp((low - WHEELIE.h0) / (WHEELIE.h1 - WHEELIE.h0), 0, 1);
-    this.calm = rel > 0.05 && this.w > 0 ? (1 - this.lift) * WHEELIE.damp : 0; // keulan nousu vaimenee matalalla
+    this.slow = 1 - AIR.ease * clamp((rel - 0.5) / 0.5, 0, 1);
+    this.calm = rel > 0.05 && this.w > 0 && this.groundedAny ? WHEELIE.damp : 0;
+    this.down = this.groundedAny && rel < 1.8 ? WHEELIE.down * clamp((rel - 0.2) / 0.4, 0, 1) : 0;
   }
   applyImp(jx, jy, rx, ry) {
     this.vx += jx / this.m; this.vy += jy / this.m;
@@ -570,20 +592,23 @@ export class Car {
     }
     // ilmaohjaus
     // lyhyt pyörän hipaisu ei nollaa ilma-aikaa (muuten ohjaus katkeilee kuoppaisessa maastossa)
+    if (this.grounded && c > 0.5) this.righting = false;
     this.airTime = this.grounded ? Math.max(0, (this.airTime || 0) - h * 4) : (this.airTime || 0) + h;
     if (!this.grounded && !this.crashed) {
       const dir = air;
-      let k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
-      if (dir > 0) k *= this.lift;
-      const roof = this.cab && this.hullContact && c < 0.35;
-      // lennot ovat lyhyempiä isommalla painovoimalla: tahallinen voltti kääntyy vastaavasti ripeämmin
-      // ja pohjassa pidetty kaasu ehtii nostaa alas painuneen nokan ennen laskeutumista
-      const boost = this.airG > 1 ? this.airG ** (this.fresh === dir ? (dir > 0 ? 1.6 : 0.9) : dir > 0 ? 1 : 0) : 1;
-      const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake) * boost, lim = roof ? 3 : p.airMax * AIR.lim * (this.fresh === dir && boost > 1 ? (dir > 0 ? 1.6 : 1.35) : 1);
-      if (dir && k > 0 && dir * this.w < lim) tq += dir * acc * this.I * k;
+      const k = clamp((this.airTime - AIR.r0) / AIR.r1, 0, 1); // pehmeä alku
+      // katolta takaisin pyörille: voima on täysi, kunnes auto on pystyssä, ja pyöriminen hidastuu juuri ennen sitä
+      if (this.cab && this.hullContact && c < 0.35) this.righting = true;
+      const roof = this.righting;
+      // kaasu nostaa keulaa heti, mutta tasaisen rauhallisesti; pyöriminen ei kiihdy hallitsemattomaksi
+      const acc = roof ? Math.max(this.rollAcc, p.airAcc) : p.airAcc * (dir > 0 ? AIR.gas : AIR.brake);
+      const lim = roof ? 0.9 + 2.1 * clamp((0.7 - c) / 0.7, 0, 1) : p.airMax * (dir < 0 ? AIR.nose : this.fresh === 1 ? AIR.flip : AIR.hold * this.slow), v = dir * this.w;
+      if (dir && k > 0 && v < lim) tq += dir * acc * this.I * k;
+      else if (v > lim && (dir > 0 || roof)) tq -= dir * (v - lim) * AIR.rate * this.I * k; // liian vauhdikas pyörintä rauhoittuu
     }
+    if (this.down && this.grounded) tq -= this.down * this.I;
     this.vx += (fx / this.m) * h; this.vy += (fy / this.m) * h; this.w += (tq / this.I) * h;
-    this.w *= 1 - (0.12 + this.calm + SOAK.turn * soak) * h;
+    this.w *= 1 - (0.12 + (air || this.grounded || this.hullContact ? 0 : AIR.free) + this.calm + SOAK.turn * soak + (this.trailers.length && !this.righting ? TRAIN.steady : 0)) * h;
     this.vx *= 1 - 0.015 * h;
     for (const w of this.wh) {
       w.vx += (w.fx / w.m) * h; w.vy += (w.fy / w.m) * h; w.om += (w.tq / w.I) * h;

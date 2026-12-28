@@ -40,7 +40,7 @@ export class ChunkBuilder {
     const T = this.T, az = Math.abs(z), W = T.wall, h = T.h0(x);
     if (az <= W + 0.05) {
       let d = 0;
-      if (T.stage.obst) T.each(x, o => { if (o.type === 'crater') d += T.partH(o, x, z); else if (o.type === 'bog') d += T.partH(o.bridge ? { ...o, bridge: false } : o, x, z); });
+      if (T.stage.obst) T.each(x, o => { if (o.type === 'crater') d += T.partH(o, x, z); else if (o.type === 'hump' || o.type === 'ditch') d += T.partH(o, x, z); else if (o.type === 'bog') d += T.partH(o.bridge ? { ...o, bridge: false } : o, x, z); });
       return h + d;
     }
     const S = this.S, d = az - W, k = z < 0 ? 0 : 1, sl = S.side?.[k], sd = k * 57 + 11, bump = S.bumpy ?? 1;
@@ -80,6 +80,8 @@ export class ChunkBuilder {
         const n = norm(cross([r[0] - l[0], r[1] - l[1], r[2] - l[2]], [u[0] - d[0], u[1] - d[1], u[2] - d[2]]));
         const z = cols[j], dep = Math.abs(z) <= W ? q[1] + org.y - hx : 0;
         let t = [0.5, 0.5, 0.5];
+        if (dep > 0.05 && (st.road || st.roofs) && T.obstAt(x)?.type === 'hump') { t = [0.62, 0.5, 0.12]; } // hidastetöyssyt keltaisiksi
+        else if (dep > 0.03 && T.obstAt(x)?.type === 'hump') t = t.map(v => v * (0.8 + dep * 1.5)); // aallot erottuvat: harjat vaaleina
         if (dep < -0.1) t = t.map(v => v * (1 + Math.max(-0.35, dep * 0.3)));
         if (pit && x > pit.a - 0.3) t = S.pit || [0.42, 0.3, 0.27];
         verts.push(q[0], q[1], q[2], n[0], n[1], n[2], t[0], t[1], t[2], warn, x - Math.floor(s0 / 80 + 1e-6) * 80, z);
@@ -98,6 +100,7 @@ export class ChunkBuilder {
     this.edges(g, chunk, s0, s1, place, rel);
     this.scenery(g, chunk, k, s0, s1, place, rel);
     // esteet, vesi ja laava
+    if (st.later) for (const o of T.obstsIn(s0, s1 + 12)) if ((o.type === 'hump' || o.type === 'ditch') && inC(o.c - o.w / 2 - 3)) for (const q of [-1, 1]) this.sign(g, place, o.c - o.w / 2 - 3, q * (R + 1.3));
     for (const o of st.obst ? T.obstsIn(s0, s1) : []) {
       if (!inC(o.c)) continue;
       if (o.type === 'bog') {
@@ -105,7 +108,7 @@ export class ChunkBuilder {
         for (let i = 0; i < 4; i++) f.quad(rel(o.a - 0.3, lv, zz[i]), rel(o.b + 0.3, lv, zz[i]), rel(o.b + 0.3, lv, zz[i + 1]), rel(o.a - 0.3, lv, zz[i + 1]), '#46552a', WATER);
         if (o.bridge) { const a = o.a - 0.6, b = o.b + 0.6, pa = this.P(a, o.zb), pb = this.P(b, o.zb); g.at(pa[0] - org.x, 0, pa[1] - org.z, Math.atan2(pb[1] - pa[1], pb[0] - pa[0])); bridgeGeo(g, Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), T.h0(a) + 0.14 - org.y, T.h0(b) + 0.14 - org.y, o.hwb); g.m = null; }
         for (const e of [o.a - 0.4, o.b + 0.4]) for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const z = s * (R + 0.4 + i * 1.1); place(e, z, this.groundY(e, z)); decoGeo(g, 'reed', 0.1, (i * 0.31 + e) % 1, C, i); }
-      } else if (o.type !== 'crater') { place(o.c, o.z, T.h0(o.c), 0, 1, Math.atan(slope(o.c))); obstacleGeo(g, o, 0, C); }
+      } else if (o.type !== 'crater' && o.type !== 'hump' && o.type !== 'ditch' && !o.skin) { place(o.c, o.z, T.h0(o.c), 0, 1, Math.atan(slope(o.c))); obstacleGeo(g, o, 0, C); }
       g.m = null;
     }
     if (st.weak) this.weakIce(g, s0, s1, place, rel);
@@ -219,6 +222,12 @@ export class ChunkBuilder {
     gate(3, 'LÄHTÖ', '#2e7d32');
     if (this.finishAt) gate(this.finishAt, 'MAALI', '#c62828');
   }
+  // Keltainen varoituskolmio tien reunaan
+  sign(g, place, x, z) {
+    const y = this.T.h0(x);
+    place(x, z, y); g.box(0, 0.08, -0.3, 1.3, -0.05, 0.05, '#6d4c41'); g.m = null;
+    place(x - 0.03, z, y + 1.6); g.tri([0, -0.55, -0.7], [0, -0.55, 0.7], [0, 0.7, 0], '#d32f2f', EMIT); g.tri([-0.02, -0.42, -0.5], [-0.02, -0.42, 0.5], [-0.02, 0.48, 0], '#ffeb3b', EMIT); g.text('!', -0.04, -0.06, 0, 0.6, '#111111', EMIT); g.m = null;
+  }
   // Heikko jää: tumma, säröinen laikku tien poikki ja varoituskyltit
   weakIce(g, s0, s1, place, rel) {
     const T = this.T, W = T.wall, y = (x, d) => T.h0(x) + d;
@@ -232,9 +241,7 @@ export class ChunkBuilder {
         g.quad(rel(x + 0.05, y(x, 0.08), z), rel(x + 0.95, y(x + 0.95, 0.08), z + dz), rel(x + 0.95, y(x + 0.95, 0.08), z + dz + q), rel(x + 0.05, y(x, 0.08), z + q), '#f4fbff');
       }
       if (Math.floor(w.a) === x) for (const s of [-1, 1]) {
-        const xs = w.a - 5, z = s * (W - 0.4);
-        place(xs, z, T.h0(xs)); g.box(0, 0.08, -0.3, 1.3, -0.05, 0.05, '#6d4c41'); g.m = null;
-        place(xs - 0.03, z, T.h0(xs) + 1.6); g.tri([0, -0.55, -0.7], [0, -0.55, 0.7], [0, 0.7, 0], '#d32f2f', EMIT); g.tri([-0.02, -0.42, -0.5], [-0.02, -0.42, 0.5], [-0.02, 0.48, 0], '#ffeb3b', EMIT); g.text('!', -0.04, -0.06, 0, 0.6, '#111111', EMIT); g.m = null;
+        this.sign(g, place, w.a - 5, s * (W - 0.4));
       }
     }
   }

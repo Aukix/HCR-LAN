@@ -6,6 +6,7 @@ import { hash32, smooth01, clamp } from './world.js';
 import { VEHICLES, WEATHER } from '../shared/data.js';
 import { drops3 } from './weather.js';
 import { repaint, hatGeo } from './paint3d.js';
+import { hazardGeo } from './hazards3d.js';
 import { lookKey } from '../shared/tune.js';
 
 const SUN = (() => { const v = [-0.52, 0.72, -0.46], l = Math.hypot(...v); return v.map(q => q / l); })();
@@ -93,6 +94,8 @@ export class View3D {
     this.buildSky(st);
     // varjostimet valmiiksi, ettei ensimmäinen käyttö nykäise
     for (const [n, k] of [['gnd', this.S.kind || 0], ['obj'], ['flu'], ['sky'], ['cld'], ['prt']]) this.E.prog(n, this.night && 'gnd obj flu'.includes(n), k);
+    this.mHaz = {};
+    for (const [, , , skin] of st.later || []) if (skin) this.mHaz[skin] = (this.hazPool ||= {})[skin] ||= this.E.mesh(hazardGeo(skin));
     const l = this.lv;
     if (l.good && !l.slow && l.n > l.floor) this.setLevel(l.n - 1); // edellinen kierros sujui: kokeillaan tarkempaa
     l.lock = l.good = l.slow = false; l.t = l.c = l.before = 0;
@@ -399,6 +402,13 @@ export class View3D {
       for (const q of it.boxes) if (!q.taken && q.x > a && q.x < b) E.draw(this.mBox, chain(at(q.x, q.y + Math.sin(world.time * 2.5 + q.x) * 0.12, q.z), yaw(th(q.x) + world.time * 1.3), S4(1.15)));
       for (const q of it.oils) if (q.x > a - 6 && q.x < b) E.draw(this.mOil, chain(at(q.x, q.y + 0.07, q.z), yaw(th(q.x)), pitch(Math.atan((this.T.h0(q.x + 1) - this.T.h0(q.x - 1)) / 2))));
       for (const q of it.balls) E.draw(this.mBall, at(q.x, q.y, q.z));
+    }
+    for (const h of world.haz || []) {
+      const s = h.s, m = this.mHaz[h.o.skin];
+      if (!m || h.x < a - 4 || h.x > b + 30 || (h.t >= 0 && (!s.v || h.t > 1.6))) continue;
+      const step = h.moving && !s.r ? world.time * 9 : 0; // askellus: pieni keinunta
+      const P = at(h.x, h.y + (s.r ? s.r * 0.96 : Math.abs(Math.sin(step)) * 0.05), h.z);
+      E.draw(m, s.r ? chain(P, yaw(th(h.x)), roll(h.rot)) : s.v ? chain(P, yaw(th(h.x) + h.dir * Math.PI / 2), roll(Math.sin(step) * 0.05)) : chain(P, yaw(th(h.x) + (h.o.v - 0.5) * 0.7)));
     }
     for (const q of world.holes || []) if (q.x > a - 6 && q.x < b) E.draw(this.mHole, chain(at(q.x, this.T.h0(q.x) + 0.09, q.z), yaw(th(q.x)), pitch(Math.atan((this.T.h0(q.x + 1) - this.T.h0(q.x - 1)) / 2))));
     if (this.T.stage.obst?.meteor) for (const [cx0, hit] of world.craterHits || []) { if (cx0 < a || cx0 > b) continue; const o = this.T.obstsIn(cx0, cx0).find(q => q.c === cx0); if (o) E.draw(world.time - hit < 4 ? this.mHot : this.mMeteor, at(cx0, this.T.heightAt(cx0, o.z) + 0.4, o.z)); }

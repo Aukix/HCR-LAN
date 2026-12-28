@@ -104,9 +104,13 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
 - **Viritä autoa**: jokainen taso tuntuu, ja ensimmäiset eniten. *Moottori*: nopeus ja vääntö. *Jousitus*: auto ei pompi
   hypyn jälkeen. *Renkaat*: pito, eikä muta hidasta. *Tankki*: bensa riittää. Autotalli näyttää, mitä seuraava taso antaa. Alkumatka onnistuu vakioautollakin, mutta kauempana jyrkimmät mäet ja leveimmät laavakuopat
   vaativat päivityksiä.
-- Kerää **kolikoita** ja **bensakanistereita**. Ilmassa jarru kallistaa eteenpäin.
-  **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. Pohjassa pidetty kaasu ei keuli eikä kaada autoa,
-  vaan pitää sen suorassa.
+- Kerää **kolikoita** ja **bensakanistereita**.
+- **Ilmassa** kaasu nostaa keulaa heti, mutta rauhallisesti. Jarru laskee keulaa, ja kun päästää molemmat, auto rauhoittuu.
+  **Takavoltti:** päästä kaasu hypyssä ja paina se uudelleen pohjaan. **Etuvoltti:** paina jarrua.
+- **Rata vaikeutuu matkan myötä**: mäet jyrkkenevät, kuopat levenevät ja mutkat tiukkenevat. Matkan varrella tulee mukaan myös
+  uusia esteitä, joista peli varoittaa ensimmäisellä kerralla: töyssyt, ojat, hajoavat kasat (heinäpaalit, tynnyrit, lumiukot…),
+  tietä ylittävät eläimet (lehmät, hirvet, porot, kamelit…) sekä vyöryvät kivet, pallot ja renkaat. Esteen voi väistää,
+  odottaa ohi tai hypätä yli; osuma vie vauhtia, ja 🛡️ kilpi suojaa siltäkin. Karkkimaa vaikeutuu hitaimmin.
 - **Umpihytti suojaa** 🛡: linja-autossa, retkeilyautossa, ralli-, poliisi-, palo- ja urheiluautossa, monsteriautossa, rekassa,
   traktorissa ja höyryjunassa katolleen päätyminen ei ole kolari. Käännä auto pyörilleen kaasulla tai jarrulla 6 sekunnissa.
   Avoimissa ajoneuvoissa pää on yhä suojattava.
@@ -124,7 +128,7 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   Yöajo (vain ajovalot näkyvät), Jäätikkö (lähes nolla pito), Metsä (juurakkoinen polku),
   Viidakko (riippusiltoja jokien yli – 3D:ssä pitää osua sillalle), Kaupunki yöllä (hypyt katolta katolle),
   Järven jää (tumma, säröinen jää pettää, jos ajat hitaasti tai pysähdyt) ja Karkkimaa (hyytelömäet pomppauttavat ilmaan).
-- **Vaihteleva sää** useimmissa kentissä 700 metrin jälkeen: sade ja lumimyrsky vievät pitoa, sumu ja hiekkamyrsky
+- **Vaihteleva sää** useimmissa kentissä 450 metrin jälkeen: sade ja lumimyrsky vievät pitoa, sumu ja hiekkamyrsky
   näkyvyyttä. Sää on kaikilla pelaajilla samassa kohdassa rataa.
 - Isäntä voi valita päivityssäännön: omat päivitykset, ei päivityksiä tai kaikki täysillä
   (reilu kisa).
@@ -166,6 +170,7 @@ siirtyvät uudelle nimelle. Asetukset tallentuvat kunkin puhelimen omaan selaime
   - `js/models3d.js` – 3D-mallit: ajoneuvot, esteet, puut
   - `js/gl3.js` – pieni WebGL-moottori
   - `shared/tune.js`, `js/paint3d.js`, `js/paint2d.js` – tuunaukset
+  - `shared/hazards.js`, `js/hazards*.js` – matkan varrella ilmestyvät esteet
   - `js/weather.js` – sateen, lumen ja sumun piirto
   - `js/itemplay.js`, `js/items.js`, `shared/items.js` – esineet radalla; `shared/cup.js` – cup ja joukkueet
   - `js/main.js` – käyttöliittymä, verkko ja pelilogiikka

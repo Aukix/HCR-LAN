@@ -2,11 +2,12 @@
 
 // Painovoiman kerroin ilmassa: isompi = matalammat ja lyhyemmät hypyt. Maassa painovoima on kentän oma, joten mäet nousevat
 // kuten ennen. Kenttä voi ohittaa tämän omalla airG-arvollaan (Kuu: 1 = aitoa leijuntaa).
+import { LATER } from './hazards.js';
 export const AIR_GRAVITY = 2;
 
 // Sää vaihtuu pätkittäin, kun on ajettu riittävän pitkälle (WEATHER_FROM). Kaikilla sama, koska se riippuu paikasta radalla.
 // grip = pitokerroin, haze = näkyvyyden heikkeneminen (0…1), col = utuisen ilman väri, dark = hämäryys
-export const WEATHER_FROM = 700, WEATHER_SEG = 420;
+export const WEATHER_FROM = 450, WEATHER_SEG = 380;
 export const WEATHER = {
   rain: { name: 'Sade', icon: '🌧️', text: 'Alkaa sataa – rata on liukas!', grip: 0.76, haze: 0.45, col: '#8b9aa6', dark: 0.25 },
   storm: { name: 'Ukkonen', icon: '⛈️', text: 'Ukkosmyrsky – pito katoaa!', grip: 0.7, haze: 0.6, col: '#56616e', dark: 0.45 },
@@ -193,13 +194,16 @@ export const STAGES = {
   },
   karkkimaa: {
     name: 'Karkkimaa', desc: 'Hyytelömäet pomppauttavat ilmaan! Helppo ja hauska kenttä pienimmillekin.',
-    gravity: 8, airG: 1.35, grip: 1.1, trend: 0.0, late: 0.5,
+    gravity: 8, airG: 1.35, grip: 1.1, trend: 0.0, late: 0.5, pace: 0.5,
     obst: { jelly: 0.5 },
     octaves: [{ wl: 72, a: 4, g: 0.003, max: 13 }, { wl: 25, a: 1.4, g: 0.0016, max: 4 }],
     colors: { sky: ['#8ed0ff', '#ffe3f3'], far: '#ffb8dc', mid: '#f58fc4', ground: '#7a4a30', groundDark: '#3f2416', top: '#ff9fd2', topDark: '#d9589f', stone: '#fff0b8', dust: '#ffe0f0' },
     deco: 'candy', zoom: 1, sun: true, weather: ['candy'],
   },
 };
+
+// Matkan varrella mukaan tulevat uudet esteet (shared/hazards.js)
+for (const k in STAGES) { STAGES[k].later = LATER[k] || null; if (LATER[k]) STAGES[k].obst ||= {}; }
 
 // Ajoneuvot. Koordinaatit metreinä, auton massakeskipiste origossa, keula +x-suuntaan, y ylös.
 // wheels: ax/ay = jousituksen kiinnityspiste, r = säde, drive = vetävä, grip = pyöräkohtainen pitokerroin

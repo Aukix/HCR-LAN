@@ -1,7 +1,7 @@
 // 3D-rata: sama pituussuuntainen fysiikka kuin 2D-pelissä (world.js), mutta tiellä on leveys, mutkat ja reunat.
 // Koordinaatit: x = matka tien keskilinjaa pitkin, y = korkeus, z = sivusuunta (oikea +).
 import { AIR_GRAVITY } from '../shared/data.js';
-import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG, bogDip, plankUp, overPit } from './world.js';
+import { Terrain, Pickups, hash32, noise, smooth01, clamp, OBST_SEG, BOG_DRAG, bogDip, plankUp, overPit, waveH, hardX } from './world.js';
 
 const DS = 1; // keskilinjan laskentaväli (m)
 
@@ -24,7 +24,8 @@ export class Terrain3 extends Terrain {
   // Suunta pysyy rajoissa (n. ±1 rad), joten rata ei koskaan risteä itsensä kanssa.
   theta(s) {
     const L = this.curveL;
-    return smooth01((s - 20) / 70) * (0.7 * noise(s / (140 * L), (this.seed + 9001) | 0) + 0.38 * noise(s / (58 * L), (this.seed + 9002) | 0));
+    const tight = 0.38 + 0.2 * smooth01(hardX(this.stage, s) / 3500); // mutkat jyrkkenevät matkan myötä
+    return smooth01((s - 20) / 70) * (0.7 * noise(s / (140 * L), (this.seed + 9001) | 0) + tight * noise(s / (58 * L), (this.seed + 9002) | 0));
   }
   grow(i) {
     const { px, pz, pth } = this;
@@ -94,6 +95,13 @@ export class Terrain3 extends Terrain {
         }
         case 'vent': out.push({ ...o, hw: 0.9 + r(3) * 0.8, z: z0 * (R - 1) }); if (r(2) < 0.4) out.push({ ...o, hw: 0.9, c: o.c + 5, z: wrap(z0 * (R - 1) + 5, 1), v: 1 - o.v }); break;
         case 'jelly': out.push({ ...o, hw: 2.2 + r(3) * 1.2, z: z0 * (R - 2) }); break;
+        case 'hump': case 'ditch': out.push({ ...o, hw: this.wall + 40, z: 0 }); break;
+        case 'soft': { // yhdestä kolmeen kasaa neljällä kaistalla: väistötila jää aina
+          const n = 1 + (r(2) < 0.6 ? 1 : 0) + (r(3) < Math.min(0.75, hardX(this.stage, o.c) / 4000) ? 1 : 0), f = Math.floor(r(4) * 4), st = r(5) < 0.5 ? 1 : 3;
+          for (let i = 0; i < n; i++) out.push({ ...o, hw: 0.8, z: (((f + i * st) % 4) - 1.5) * 2.75, c: o.c + (r(20 + i) - 0.5) * 3 });
+          break;
+        }
+        case 'animal': case 'roller': out.push({ ...o, hw: 1, z: 0 }); break;
         case 'crater': out.push({ ...o, hw: o.w * 0.5, z: z0 * (R - 2) }); break;
         case 'bog': out.push({ ...o, hw: this.wall + 40, z: 0, zb: z0 * (R - 2.6), hwb: 2.1 }); break;
       }
@@ -119,6 +127,7 @@ export class Terrain3 extends Terrain {
       const a = this.x0 + ob.length * this.dx - 0.05, b = a + this.dx + 0.1, k = Math.floor((a + b) / 2 / OBST_SEG);
       let l = null;
       for (let j = k - 1; j <= k + 1; j++) for (const o of this.parts(j)) {
+        if (o.skin) continue; // liikkuvat ja hajoavat eivät ole osa maastoa
         const r = o.type === 'bog' ? o.w / 2 + 0.7 : o.type === 'crater' ? o.w * 0.86 : o.w / 2;
         if (o.c + r > a && o.c - r < b) (l ||= []).push(o);
       }
@@ -136,6 +145,7 @@ export class Terrain3 extends Terrain {
       case 'stump': { const p = u * u + q * q; return p < 1 ? o.h * Math.sqrt(1 - p * p) : 0; }
       case 'vent': return Math.abs(q) < 1 && Math.abs(u) < 1 ? o.h * Math.pow(1 - Math.pow(u, 4), 0.5) : 0;
       case 'jelly': { const p = u * u + q * q; return p < 1 ? o.h * (1 - p) : 0; }
+      case 'hump': case 'ditch': return waveH(o, x);
       case 'pit': return x > o.a - 0.8 && x < o.b + 0.8 && Math.abs(z - o.zb) < o.hwb ? Math.max(0, this.deckY(o, x) - this.h0(x)) : 0; // riippusilta
       case 'log': return Math.abs(q) < 1 && Math.abs(u) < 1 ? o.h * Math.sqrt(1 - u * u) : 0;
       case 'crater': {
@@ -195,7 +205,7 @@ export class Pickups3 extends Pickups {
     for (let i = f0; i < this.fuel.length; i++) {
       const f = this.fuel[i];
       let z = (hash32(Math.round(f.x * 10), T.seed + 71) * 2 - 1) * 2.6;
-      for (const o of T.obstsIn(f.x - 4, f.x + 4)) if (o.type !== 'bog' && Math.abs(o.c - f.x) < o.w / 2 + 2 && Math.abs(o.z - z) < o.hw + 1.2) z = clamp(o.z > 0 ? o.z - o.hw - 1.8 : o.z + o.hw + 1.8, -4, 4);
+      for (const o of T.obstsIn(f.x - 4, f.x + 4)) if (o.hw < 9 && Math.abs(o.c - f.x) < o.w / 2 + 2 && Math.abs(o.z - z) < o.hw + 1.2) z = clamp(o.z > 0 ? o.z - o.hw - 1.8 : o.z + o.hw + 1.8, -4, 4);
       f.z = z; f.y = T.heightAt(f.x, z) + 0.75;
     }
     for (let i = c0; i < this.coins.length; i++) {

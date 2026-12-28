@@ -208,6 +208,13 @@ export class Sound {
   }
   coin() { this.blip(1300, 0.07, 'square', 0.05, 500); }
   fuel() { this.blip(500, 0.12, 'triangle', 0.2, 200); this.blip(800, 0.15, 'triangle', 0.2, 300, 0.1); }
+  hit(kind, skin) {
+    this.noise(kind === 'soft' ? 0.3 : 0.18, 0.5);
+    if (kind === 'roller') { this.blip(90, 0.25, 'sine', 0.4, -45); return; }
+    if (kind === 'soft') { this.blip(240, 0.12, 'square', 0.08, -140); return; }
+    const V = { lehma: [150, 0.7, -35], vuohi: [420, 0.45, -60], tiikeri: [110, 0.6, 40], pingviini: [700, 0.2, -250], robotti: [1200, 0.25, 500], nallekarkki: [300, 0.3, 400] }[skin] || [190, 0.5, 60];
+    this.blip(V[0], V[1], skin === 'robotti' ? 'square' : 'sawtooth', 0.17, V[2], 0.05);
+  }
   crack() { this.blip(1700, 0.05, 'square', 0.07, -1200); this.blip(900, 0.09, 'sawtooth', 0.07, -700, 0.06); this.noise(0.12, 0.35); }
   splash() { this.noise(0.9, 0.6); this.blip(420, 0.35, 'sine', 0.14, -330); }
   thunder() { this.noise(1.8, 0.55); this.blip(70, 1.1, 'sawtooth', 0.09, -35); }
