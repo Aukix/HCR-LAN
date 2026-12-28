@@ -1,7 +1,7 @@
 // Ajoneuvojen piirrot (omat piirroshahmot). Paikalliset koordinaatit metreinä, y ylös, keula +x.
 import { paintBody, drawHat } from './paint2d.js';
 import { lookKey, tuneItem, hatSpot } from '../shared/tune.js';
-import { VEHICLES } from '../shared/data.js';
+import { BROKEN, VEHICLES } from '../shared/data.js';
 
 const TAU = Math.PI * 2;
 const OUT = '#1d1d1f';
@@ -729,7 +729,17 @@ export function drawVehicle(ctx, vid, col, s, alpha = 1, look = null) {
   ctx.save();
   ctx.globalAlpha = alpha;
   const c = Math.cos(s.a), sn = Math.sin(s.a);
-  const local = fn => { if (!fn) return; ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a); fn(ctx, col); ctx.restore(); };
+  const torn = s.fl & 8 ? BROKEN[vid] : null; // hajonnut katto: yläosa leikataan pois repaleista reunaa pitkin
+  const local = (fn, whole) => {
+    if (!fn) return;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a);
+    if (torn && !whole) {
+      ctx.beginPath(); ctx.moveTo(-5, -5);
+      for (let x = -5, i = 0; x <= 5; x += 0.17, i++) ctx.lineTo(x, x < (torn.x0 ?? -99) || x > (torn.x1 ?? 99) ? 5 : torn.cut + (i & 1 ? 0.09 : -0.05));
+      ctx.lineTo(5, -5); ctx.closePath(); ctx.clip();
+    }
+    fn(ctx, col); ctx.restore();
+  };
   const toW = (lx, ly) => [s.x + lx * c - ly * sn, s.y + lx * sn + ly * c];
   // jousitus
   def.wheels.forEach((wd, i) => {
@@ -753,6 +763,7 @@ export function drawVehicle(ctx, vid, col, s, alpha = 1, look = null) {
       a = t; ha = td.hitchBack;
     });
   }
+  if (torn) { const [x, y] = torn.head; local(c2 => rider(c2, { hip: [x - 0.12, y - 0.6], head: [x, y], hand: [x + 0.42, y - 0.3], col, r: 0.2 }), true); }
   local(art.back);
   local(art.body);
   if (def.track) {
@@ -790,7 +801,7 @@ export function drawVehicle(ctx, vid, col, s, alpha = 1, look = null) {
     circle(ctx, w.x, w.y, 0.06, '#555', OUT, 0.02);
   }
   local(art.front);
-  if (LOOK && look.hat !== 'none') local(c2 => drawHat(c2, look.hat, hatSpot(def)));
+  if (LOOK && look.hat !== 'none') local(c2 => drawHat(c2, look.hat, hatSpot(torn ? { crash: [[...torn.head.slice(0, 2), 0.21]] } : def)), true);
   LOOK = null;
   ctx.restore();
 }

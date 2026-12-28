@@ -1,5 +1,5 @@
 // Maasto, kerättävät esineet ja ajoneuvofysiikka.
-import { STAGES, AIR_GRAVITY, WEATHER, WEATHER_FROM, WEATHER_SEG } from '../shared/data.js';
+import { STAGES, AIR_GRAVITY, BROKEN, VEHICLES, WEATHER, WEATHER_FROM, WEATHER_SEG } from '../shared/data.js';
 
 export function hash32(i, seed) {
   let h = Math.imul(i ^ 0x27d4eb2d, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
@@ -421,6 +421,7 @@ export class Car {
     });
     this.tmp = { d: 0, nx: 0, ny: 1 };
     this.cab = !!def.roof; this.roofed = false;
+    this.hull = def.hull; this.crash = def.crash; // muuttuvat, jos katto hajoaa
     // katolta pyörilleen: riittävä vääntö nostaa auton päänsä yli painovoimasta ja pituudesta riippumatta
     this.rollAcc = this.cab ? ((def.trailers ? 3 : 2.1) * this.m * this.g * Math.max(...def.hull.map(q => Math.abs(q[0])))) / this.I : 0;
     this.slick = 1; this.grab = 1; this.boing = 0; this.boinged = false; // slick: öljy, grab: öljy × sää, boing: hyytelön pomppu
@@ -511,6 +512,14 @@ export class Car {
     }
     this.groundedAny = g; this.hullAny = hc;
     this.roofed = this.cab && (hc || g) && Math.cos(this.a) < 0.3; // katollaan tai pystyssä nokallaan
+  }
+  // Katto on hajonnut: hytti ei enää suojaa, vaan pää osuu maahan
+  breakRoof() {
+    const b = BROKEN[Object.keys(BROKEN).find(k => VEHICLES[k] === this.def)];
+    if (!b || !this.cab) return;
+    this.cab = this.roofed = this.righting = false;
+    this.hull = this.def.hull.map(([x, y]) => [x, x >= (b.x0 ?? -99) && x <= (b.x1 ?? 99) ? Math.min(y, b.cut) : y]);
+    this.crash = [[b.head[0], b.head[1], 0.22]];
   }
   // Kerran kehyksessä: kuinka paljon keula on ylhäällä maahan nähden
   nose(on) {
@@ -646,7 +655,7 @@ export class Car {
     // runko vs maa
     let hcon = false;
     const tmp = this.tmp;
-    for (const [lx, ly] of this.def.hull) {
+    for (const [lx, ly] of this.hull) {
       const rx = lx * c - ly * s, ry = lx * s + ly * c;
       const px = this.x + rx, py = this.y + ry;
       const hgt = T.height(px);
@@ -656,7 +665,7 @@ export class Car {
         hcon = true;
       }
     }
-    for (const [lx, ly, r] of this.def.crash) {
+    for (const [lx, ly, r] of this.crash) {
       const rx = lx * c - ly * s, ry = lx * s + ly * c;
       const d = T.circle(this.x + rx, this.y + ry, r, tmp);
       if (d > 0) {
@@ -680,7 +689,7 @@ export class Car {
       }
     }
     if (T.hasCeil) {
-      for (const [lx, ly] of this.def.hull) {
+      for (const [lx, ly] of this.hull) {
         const rx = lx * c - ly * s, ry = lx * s + ly * c;
         const d = this.y + ry - T.ceil(this.x + rx);
         if (d > 0) { this.bodyContact(rx, ry, 0, -1, d, 0.5, 0.1); hcon = true; }

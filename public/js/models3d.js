@@ -324,6 +324,26 @@ export function wagonGeo(col, i) {
   g.tube([[1.0, -0.2, 0], [1.45, -0.2, 0]], 0.05, '#444444'); tails(g, -1.04, 0.2, 0.45);
   return g;
 }
+// Hajonnut katto: leikataan mallista kaikki katkaisukohdan yläpuolelta repaleista reunaa pitkin ja nostetaan kuljettaja esille
+export function tearRoof(g, b) {
+  const V = g.v, out = [], f = p => (p[0] < (b.x0 ?? -99) || p[0] > (b.x1 ?? 99) ? -1 : p[1] - b.cut - 0.06 * Math.sin(p[0] * 11 + p[2] * 7) - 0.04 * Math.sin(p[0] * 23 - p[2] * 17));
+  const mid = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t), far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  const cut = (T, dep) => {
+    const d = T.map(f), n = d.filter(v => v > 0).length;
+    if (n === 3 && dep > 3) return;
+    if (n === 0 && (b.x0 == null || T.every(p => p[1] < b.cut - 0.1))) { out.push(...T[0], ...T[1], ...T[2]); return; }
+    const e = [far(T[0], T[1]), far(T[1], T[2]), far(T[2], T[0])], j = e.indexOf(Math.max(...e));
+    if (e[j] > 0.3 && dep < 9) { const A = T[j], B = T[(j + 1) % 3], D = T[(j + 2) % 3], m = mid(A, B, 0.5); cut([A, m, D], dep + 1); cut([m, B, D], dep + 1); return; }
+    if (n === 0) { out.push(...T[0], ...T[1], ...T[2]); return; }
+    if (n === 3) return;
+    const s = d.findIndex(v => (n === 1) === (v > 0)), A = T[s], B = T[(s + 1) % 3], D = T[(s + 2) % 3], u = mid(A, B, d[s] / (d[s] - d[(s + 1) % 3])), w = mid(A, D, d[s] / (d[s] - d[(s + 2) % 3]));
+    if (n === 1) out.push(...u, ...B, ...D, ...u, ...D, ...w); else out.push(...A, ...u, ...w);
+  };
+  for (let i = 0; i < V.length; i += 33) cut([V.slice(i, i + 11), V.slice(i + 11, i + 22), V.slice(i + 22, i + 33)], 0);
+  g.v = out;
+  return g;
+}
+export function exposedDriver(g, b, col) { const [x, y, z] = b.head; driver(g, { hip: [x - 0.12, y - 0.62], head: [x, y], hand: [x + 0.42, y - 0.3], z, col, r: 0.2 }); }
 export function vehicleGeo(vid, col, main = null) {
   const g = new Geo(), h = new Geo();
   MAIN = main;

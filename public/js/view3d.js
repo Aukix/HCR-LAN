@@ -1,9 +1,9 @@
 // 3D-näkymä: seurantakamera (tai ohjaamo), rata paloina, ajoneuvot, esineet, valot ja hiukkaset.
 import { Engine, Geo, rgb, tint, mix, chain, mul, T4, S4, yaw, pitch, roll, perspective, EMIT } from './gl3.js';
-import { dims, vehicleGeo, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo, itemBoxGeo, oilGeo, holeGeo } from './models3d.js';
+import { dims, vehicleGeo, tearRoof, exposedDriver, wheelGeo, wagonGeo, barsGeo, wheelSteerGeo, coinGeo, fuelGeo, itemBoxGeo, oilGeo, holeGeo } from './models3d.js';
 import { ChunkBuilder, S3, CH } from './chunk3d.js';
 import { hash32, smooth01, clamp } from './world.js';
-import { VEHICLES, WEATHER } from '../shared/data.js';
+import { VEHICLES, WEATHER, BROKEN } from '../shared/data.js';
 import { drops3 } from './weather.js';
 import { repaint, hatGeo } from './paint3d.js';
 import { hazardGeo } from './hazards3d.js';
@@ -67,7 +67,7 @@ export class View3D {
   }
   clear() { for (const c of this.chunks.values()) this.freeChunk(c); this.chunks.clear(); this.T = null; }
   // Osallistujien mallit valmiiksi lähtölaskennan aikana
-  prepare(list) { if (this.ok && !this.lost) for (const p of list) this.carMesh(p.vid, p.col, p.look); }
+  prepare(list) { if (this.ok && !this.lost) for (const p of list) this.carMesh(p.vid, p.col, p.look, p.torn); }
   toggle() { this.mode = this.mode === 'chase' ? 'fp' : 'chase'; return this.mode; }
   cut() { this.cam.snap = true; this.particles = []; this.shake = 0; } // kamera suoraan paikalleen (uusi kierros)
   bump(v) { this.shake = Math.min(1, Math.max(this.shake, v)); }
@@ -242,8 +242,8 @@ export class View3D {
   }
 
   // ---------- ajoneuvot ----------
-  carMesh(vid, col, look) {
-    const lk = lookKey(look), key = vid + col + lk;
+  carMesh(vid, col, look, torn = false) {
+    const lk = lookKey(look), key = vid + col + lk + (torn ? '!' : '');
     if (this.cars.has(key)) return this.cars.get(key);
     const E = this.E, d = dims(vid), fix = lk && d.main, g = vehicleGeo(vid, lk && !fix ? '#000000' : col, fix ? '#000000' : null), def = VEHICLES[vid], wm = new Map();
     let far0 = null;
@@ -251,8 +251,9 @@ export class View3D {
       const w = vehicleGeo(vid, fix ? col : '#ffffff', fix ? '#ffffff' : null), c = fix || col;
       if (look.pattern !== 'none') far0 = repaint(g.body, w.body, look, c, vid, false);
       g.body = repaint(g.body, w.body, look, c, vid, true); g.hide = repaint(g.hide, w.hide, look, c, vid, false);
-      hatGeo(def.crash.length ? g.hide : g.body, look.hat, def);
+      if (!torn) hatGeo(def.crash.length ? g.hide : g.body, look.hat, def);
     }
+    if (torn) { const b = BROKEN[vid]; if (far0) tearRoof(far0, b); tearRoof(g.body, b); tearRoof(g.hide, b); exposedDriver(g.hide, b, col); if (lk) hatGeo(g.hide, look.hat, { crash: [[b.head[0], b.head[1], 0.21]], z: b.head[2] }); }
     const wagon = i => (lk ? repaint(wagonGeo('#000000', i), wagonGeo('#ffffff', i), look, col, vid, false) : wagonGeo(col, i));
     const wheel = (r, w) => { const q = r + '/' + w; if (!wm.has(q)) wm.set(q, E.mesh(wheelGeo(d.wheel, r, w, d.rim))); return wm.get(q); };
     const m = { d, body: E.mesh(g.body), hide: E.mesh(g.hide), wheels: d.wheel === 'none' ? [] : def.wheels.map(w => wheel(w.r, w.ax > 0.5 && d.wf || d.ww)),
@@ -274,7 +275,7 @@ export class View3D {
     return { base, world: mul(base, pitch(st.a)) };
   }
   drawCar(g, inCar) {
-    const E = this.E, st = g.state, m = this.carMesh(g.vid, g.col, g.look), d = m.d, def = VEHICLES[g.vid], e = this.eye, dist = st.x - this.cam.x;
+    const E = this.E, st = g.state, m = this.carMesh(g.vid, g.col, g.look, !!(st.fl & 8) && !!BROKEN[g.vid]), d = m.d, def = VEHICLES[g.vid], e = this.eye, dist = st.x - this.cam.x;
     if (dist > 50 && !def.trailers) { const B = this.bodyMat(st, g.vid, m.rest); E.draw(m.far, mul(T4(this.bp[0] - e[0], this.bp[1] - e[1], this.bp[2] - e[2]), B.world)); return; }
     const draw = (S, body, hide, wdefs, wm, rest, steer) => {
       const B = this.bodyMat(S, g.vid, rest), O = T4(this.bp[0] - e[0], this.bp[1] - e[1], this.bp[2] - e[2]), M = chain(O, B.world), M0 = chain(O, B.base);

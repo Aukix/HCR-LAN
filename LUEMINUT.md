@@ -114,6 +114,7 @@ Jos laite ei tue WebGL:ää, kierros näytetään sivukuvana.
   odottaa ohi tai hypätä yli; osuma vie vauhtia, ja 🛡️ kilpi suojaa siltäkin. Karkkimaa vaikeutuu hitaimmin.
 - **Umpihytti suojaa** 🛡: linja-autossa, retkeilyautossa, ralli-, poliisi-, palo- ja urheiluautossa, monsteriautossa, rekassa,
   traktorissa ja höyryjunassa katolleen päätyminen ei ole kolari. Käännä auto pyörilleen kaasulla tai jarrulla 6 sekunnissa.
+  Kolmannella kerralla **katto hajoaa**: sen jälkeen auto on kuin avoauto, ja seuraava kaatuminen päättää ajon. Uudella kierroksella katto on taas ehjä.
   Avoimissa ajoneuvoissa pää on yhä suojattava.
 - **Aloitusraha**: jokainen pelaaja saa 1 000 kolikkoa.
 - **Volttikerroin**: jokainen voltti antaa 25 kolikkoa × kerroin, ja kerroin nousee voltti

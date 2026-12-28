@@ -493,6 +493,15 @@ export const TROPHY_REWARDS = [
 // Aloitusraha: uusi pelaaja saa heti, vanha kerran seuraavalla liittymisellä
 export const START_COINS = 1000;
 export const COIN_MUL = 1.6; // radalta kerättyjen kolikoiden arvokerroin (5/10/20/40 → 8/16/32/64)
+// Katto kestää ROOF_HITS kaatumista. Viimeisellä se hajoaa: kuljettajan pää jää esille ja auto on siitä lähtien kuin avoauto.
+// head = pään paikka [x, y, z sivulle], cut = korkeus, josta auto on poikki, x0/x1 = hajoava osa (oletus koko auto)
+export const ROOF_HITS = 3;
+export const BROKEN = {
+  traktori: { head: [-0.52, 1.1, 0], cut: 0.72 }, retkeily: { head: [1.12, 1.02, -0.25], cut: 0.72 }, bussi: { head: [2.0, 1.12, -0.3], cut: 0.78 },
+  ralli: { head: [-0.18, 0.68, -0.25], cut: 0.4 }, poliisi: { head: [-0.18, 0.7, -0.25], cut: 0.42 }, paloauto: { head: [1.7, 1.28, -0.3], cut: 0.98 },
+  urheilu: { head: [-0.28, 0.54, -0.25], cut: 0.3 }, monsteri: { head: [0.15, 0.98, -0.25], cut: 0.62 }, rekka: { head: [1.35, 1.5, -0.3], cut: 1.12 },
+  juna: { head: [-0.8, 1.12, 0], cut: 0.72, x0: -1.7, x1: 0.02 },
+};
 export const ROOF_TIME = 6; // s, jonka hytillinen auto saa olla katollaan ennen kuin se lasketaan kaatuneeksi
 
 export const MODES = { distance: 'Pisin matka', race: 'Kisa maaliin' };

@@ -3,7 +3,7 @@ import {
   WEATHER,
   STAGES, VEHICLES, VEHICLE_ORDER, UPGRADES, MAX_LVL, COLORS, MODES, MODE_INFO, VIEWS, UPGRADE_RULES, RACE_LENGTHS,
   FUEL_SECONDS, FLIP_BASE, COMBO_TIME, COMBO_MAX, TROPHY_REWARDS, upgradeCost, applyUpgrades,
-  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME, COIN_MUL, upgradeInfo,
+  ACCESSORIES, NITRO_TIME, NITRO_ACC, applyGear, ROOF_TIME, ROOF_HITS, COIN_MUL, upgradeInfo,
 } from '../shared/data.js';
 import { Terrain, Pickups, Car } from './world.js';
 import { Terrain3, Pickups3, initLateral, resetLateral, stepLateral, gridZ, carBox, contact, addSpeed, nudge, advance } from './track3d.js';
@@ -437,7 +437,7 @@ function renderGarage() {
   }
   const v = VEHICLES[sel], owned = P.owned.includes(sel);
   $('#g-name').textContent = v.name;
-  $('#g-desc').textContent = v.desc + (v.roof ? ' 🛡 Umpihytti: katolleen päätyminen ei ole kolari.' : '');
+  $('#g-desc').textContent = v.desc + (v.roof ? ` 🛡 Umpihytti: katolleen päätyminen ei ole kolari, mutta ${ROOF_HITS}. kerralla katto hajoaa.` : '');
   requestAnimationFrame(() => drawPreview($('#g-car'), sel, col, tryLook()));
   const act = $('#g-action');
   if (sel === using) {
@@ -853,7 +853,7 @@ function startGame(m, spectate) {
     coinsRun: 0, coinsPending: 0, coinSendT: 1, maxX: 0, done: false, endT: 0, endReason: null,
     airT: 0, airRot: 0, combo: 1, comboT: 0, toasts: [], respawnT: 0, noFuelT: 0, sendT: 0, crashedOnce: false,
     meteors: [], meteorDone: new Set(), craterHits: new Map(),
-    gear: me?.gear || [], itemsOk: !!me?.items, holes: [], haz: null, nitroT: 0, reviveX: null,
+    gear: me?.gear || [], itemsOk: !!me?.items, holes: [], haz: null, roofHits: 0, torn: false, nitroT: 0, reviveX: null,
     best: bestOf(S.profile, st),
   };
   S.game.team = me?.team ?? null;
@@ -907,7 +907,7 @@ function sendState() {
   const s = g.car.pack();
   s.push(Math.round(g.maxX), g.done ? 1 : g.safeT > 0 ? 2 : 0);
   for (const v of [g.car.z || 0, g.car.psi || 0, g.car.roll || 0, g.car.vx, g.car.vz || 0]) s.push(Math.round(v * 1000) / 1000);
-  s.push(IT.flags(g));
+  s.push(IT.flags(g) | (g.torn ? 8 : 0));
   send({ t: 'st', s, d: g.maxX, r: g.round });
 }
 function addCoins(n) { const g = S.game; g.coinsRun += n; g.coinsPending += n; }
@@ -1127,11 +1127,28 @@ function updateGame(dt, ghosts = []) {
     }
     // katollaan (vain umpihytti): aikaa kääntää auto takaisin pyörilleen
     if (car.roofed && !car.crashed) {
-      if (!(g.roofT > 0)) { snd.bump(0.8); vib(60); V3.bump(0.5); g.combo = 1; }
+      if (!(g.roofT > 0)) {
+        snd.bump(0.8); vib(60); V3.bump(0.5); g.combo = 1;
+        // sama pyöriminen lasketaan yhdeksi: uusi kerta vasta, kun auto on ollut välillä kunnolla pyörillään
+        const fresh = g.roofReady !== false;
+        g.roofReady = false;
+        if (fresh) g.roofHits++;
+        if (!fresh) { /* jo laskettu */ } else if (g.roofHits === ROOF_HITS) { // katto antaa periksi
+          g.torn = true; snd.crash(); vib(250); V3.bump(1);
+          for (let i = 0; i < 34; i++) fx(car.x + (Math.random() - 0.5) * 2.2, car.y + Math.random() * 0.8, car.vx * 0.5 + (Math.random() - 0.5) * 8, 1 + Math.random() * 6, i % 3 ? g.col : '#cfe8f5', 0.1 + Math.random() * 0.14, 1.1);
+          toast('💥 Katto hajosi!', '#ff7043', 2.4, true); toast('Suojaa pää – seuraava kerta on kolari', '#ffcc80', 3);
+        } else if (g.roofHits < ROOF_HITS) {
+          toast(`🛡️ Katto kesti – vielä ${ROOF_HITS - g.roofHits === 1 ? 'yksi kerta ja se hajoaa' : `${ROOF_HITS - g.roofHits} kertaa`}`, '#ffcc80', 2);
+          if (g.v3) V3.prepare([{ vid: g.vid, col: g.col, look: g.look, torn: true }]); // hajonnut malli valmiiksi, ettei kuva nykäise
+        }
+      }
       g.roofT = (g.roofT || 0) + dt;
       g.airT = g.airRot = 0; // katon kautta pyöriminen ei ole voltti
       if (g.roofT > ROOF_TIME) { car.crashed = true; g.stuck = true; snd.crash(); }
     } else g.roofT = Math.max(0, (g.roofT || 0) - dt * 2);
+    g.upT = car.groundedAny && Math.cos(car.a) > 0.6 ? (g.upT || 0) + dt : 0;
+    if (g.upT > 0.6) g.roofReady = true;
+    if (g.torn && car.cab && !(g.roofT > 0) && car.groundedAny && Math.cos(car.a) > 0.6) car.breakRoof(); // pyörillään taas: hytti ei enää suojaa
     // ilmalennot, voltit ja kerroin
     if (car.roofed) { /* käsitelty yllä */ } else if (!car.groundedAny && !car.crashed) {
       g.airT += dt; g.airRot += car.w * dt;
@@ -1341,11 +1358,13 @@ function hud(g, ghosts) {
     if (g.car.roofed && g.roofT > 0.4 && !g.done && !g.car.crashed && g.respawnT <= 0) {
       const left = Math.max(0, ROOF_TIME - g.roofT);
       txt(`🙃 ${Math.ceil(left)}`, W / 2, H * 0.36, 40, left < 2.5 ? '#ff5252' : '#ffb300', 'center');
-      txt('Hytti kesti! Kaasu tai jarru kääntää auton pyörilleen', W / 2, H * 0.36 + 32 * sc, 15, '#fff', 'center');
+      txt(g.torn ? 'Käännä auto pyörilleen – katto ei enää suojaa' : 'Hytti kesti! Kaasu tai jarru kääntää auton pyörilleen', W / 2, H * 0.36 + 32 * sc, 15, '#fff', 'center');
     }
     // kolikot
     coin(fx + 9 * sc, fy + fh + 30 * sc, 9 * sc);
     txt(fmt(g.coinsRun), fx + 24 * sc, fy + fh + 30 * sc, 20, '#ffd54f');
+    // katon kunto (vain umpihytilliset, ensimmäisen kaatumisen jälkeen)
+    if (g.roofHits > 0 && !g.done) txt(g.torn ? '💥 ei kattoa' : `🛡️ ${ROOF_HITS - g.roofHits}/${ROOF_HITS}`, fx + (40 + 12 * fmt(g.coinsRun).length) * sc, fy + fh + 30 * sc, 14, g.torn ? '#ff8a65' : '#ffe082');
     // matka
     const race = g.settings.mode === 'race';
     txt(`${g.wx ? `${WEATHER[g.wx].icon} ` : ''}${fmt(g.maxX)} m${race ? ` / ${g.settings.raceLen} m` : ''}`, W / 2, pad + 16 * sc, 30, '#fff', 'center');
@@ -1539,7 +1558,7 @@ function step(now) {
     if (!g.v3) updateCamera(dt, target, g.stage);
     const world = {
       T: g.T, P: g.P, stage: g.stage, mode: g.settings.mode, raceLen: g.settings.raceLen, time: g.time, meteors: g.meteors, craterHits: g.craterHits,
-      me: car ? { vid: g.vid, col: g.col, look: g.look, state: { x: car.x, y: car.y - sunk(g), a: car.a, wheels: sunk(g) ? car.wh.map(w => ({ ...w, y: w.y - sunk(g) })) : car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) },
+      me: car ? { vid: g.vid, col: g.col, look: g.look, state: { x: car.x, y: car.y - sunk(g), a: car.a, wheels: sunk(g) ? car.wh.map(w => ({ ...w, y: w.y - sunk(g) })) : car.wh, trailers: car.trailers.map(t => ({ x: t.x, y: t.y, a: t.a, wheels: t.wh })), z: car.z || 0, psi: car.psi || 0, roll: car.roll || 0, fl: IT.flags(g) | (g.torn ? 8 : 0) },
         speed: car.speed, steer: car.st || 0, crashed: car.crashed || g.done } : null,
       ghosts, items: g.it.on ? { boxes: g.it.boxes.list, oils: g.it.oils, balls: IT.balls(g, ghosts) } : null,
     };

@@ -69,7 +69,7 @@ export function repaint(a, b, look, col, vid, patterned) {
 export function hatGeo(g, id, def) {
   const q = hatSpot(def);
   if (!q || id === 'none') return;
-  g.at(q.x, q.y, 0, 0, q.s, 0.06);
+  g.at(q.x, q.y, def.z || 0, 0, q.s, 0.06);
   switch (id) {
     case 'tonttu': g.cyl('y', 0, 0, 0, 0.23, 0.08, '#ffffff', 10); g.cyl('y', 0, 0.07, 0, 0.21, 0.26, '#d32f2f', 9, 0.1); g.tube([[0, 0.32, 0], [-0.12, 0.42, 0], [-0.26, 0.34, 0]], 0.07, '#d32f2f', 6); g.sph(-0.29, 0.3, 0, 0.075, '#ffffff', { seg: 7 }); break;
     case 'party': for (let i = 0; i < 4; i++) g.cyl('y', 0, i * 0.12, 0, 0.17 - i * 0.04, 0.12, ['#e040fb', '#ffeb3b', '#00bcd4', '#ff5252'][i], 9, 0.13 - i * 0.04, { caps: false }); g.sph(0, 0.5, 0, 0.06, '#ffffff', { seg: 6, jit: 0.4 }); break;
