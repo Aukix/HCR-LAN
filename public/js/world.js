@@ -184,7 +184,8 @@ export class Terrain {
         case 'jelly': o = { type: 'jelly', c, w: 5 + r(4) * 2.5, h: 0.65 + r(5) * 0.3, v: r(6) }; break;
         case 'stump': o = { type: 'stump', c, w: 0.95, h: 0.5 + r(5) * 0.25 * big, v: r(6) }; break;
         case 'hump': o = { type: 'hump', c, w: 6.6, h: (0.17 + r(5) * 0.1) * Math.min(1.2, big), v: r(6) }; break;
-        case 'ditch': o = { type: 'ditch', c, w: 2.8 + r(4) * 1.2, h: (0.4 + r(5) * 0.22) * Math.min(1.25, big), v: r(6) }; break;
+        case 'ditch': // ei jyrkän ylämäen juurelle: vauhti loppuisi eikä vakioauto pääsisi enää ylös
+          if (this.raw0(c + 10) - this.raw0(c) < 2 && this.raw0(c + 5) - this.raw0(c - 3) < 1.6) o = { type: 'ditch', c, w: 2.8 + r(4) * 1.2, h: (0.4 + r(5) * 0.22) * Math.min(1.25, big), v: r(6) }; break;
         case 'soft': case 'animal': case 'roller': o = { type: pick, skin, c, w: 2, h: 1, v: r(6) }; break;
         case 'crater': o = { type: 'crater', c, w: (6.5 + r(4) * 3.5) * Math.min(1.3, big), h: 0.9 + r(5) * 0.7, rim: 0.35 + r(7) * 0.25,
           meteor: r(8) < (cfg.meteor || 0), v: r(6) }; break;
