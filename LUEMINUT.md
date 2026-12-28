@@ -66,6 +66,7 @@ leveyttä ja mutkia – ja autoa ohjataan itse:
 - **Ohjausapu** (⚙ Asetukset) on oletuksena pois eli ohjaat mutkat itse. *Kevyt* auttaa hieman ja *Vahva* seuraa tietä
   puolestasi (hyvä pienille kuskeille).
 - 3D-tilalla on omat ennätykset, koska rata on erilainen kuin sivukuvassa.
+- Ennätykset nollattiin kerran versiossa 3.2, koska radat vaikeutuivat. Vanhat ovat tiedostossa `data/vanhat-ennatykset-1.json`.
 
 ### Kallistusohjaus
 

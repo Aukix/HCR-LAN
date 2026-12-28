@@ -48,9 +48,21 @@ function saveProfiles() { saveTimer ||= setTimeout(writeProfiles, 300); }
 const quit = code => { if (saveTimer) writeProfiles(); process.exit(code); };
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => quit(0));
 if (process.env.MM_CHILD) process.on('disconnect', () => quit(0)); // käynnistin suljettiin
+// Ennätykset nollataan kerran, kun RECORDS kasvaa (2 = radat vaikeutuivat versiossa 3.1). Vanhat jäävät talteen omaan tiedostoonsa.
+const RECORDS = 2;
+{
+  const old = Object.values(profiles).filter(p => p && p.records !== RECORDS), had = old.filter(p => Object.keys({ ...p.best, ...p.best3d }).length);
+  if (had.length) {
+    const file = path.join(DATA_DIR, `vanhat-ennatykset-${RECORDS - 1}.json`);
+    try { if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(had.map(p => ({ name: p.name, best: p.best, best3d: p.best3d })), null, 1)); } catch (e) { console.error('Vanhojen ennätysten kopiointi epäonnistui:', e.message); }
+    console.log(`Ennätykset nollattu (${had.length} pelaajaa). Vanhat ovat tiedostossa data/${path.basename(file)}`);
+  }
+  for (const p of old) { p.best = {}; p.best3d = {}; p.records = RECORDS; }
+  if (old.length) saveProfiles();
+}
 function getProfile(name) {
   const key = name.toLowerCase();
-  if (!profiles[key]) profiles[key] = { name, coins: START_COINS, startGift: true, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, color: null };
+  if (!profiles[key]) profiles[key] = { name, coins: START_COINS, startGift: true, owned: ['maasturi'], selected: 'maasturi', upg: {}, best: {}, records: RECORDS, color: null };
   const p = profiles[key];
   if (!p.startGift) { p.startGift = 'uusi'; p.coins += START_COINS; } // ennen aloitusrahaa luodut profiilit saavat sen kerran
   p.wins ||= 0;

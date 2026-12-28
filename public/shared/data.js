@@ -436,7 +436,7 @@ export const UPGRADES = [
   { id: 'fuel', name: 'Tankki', desc: 'Bensa riittää pidempään' },
 ];
 export const MAX_LVL = 10;
-export const FUEL_SECONDS = 30; // tankin kesto perusautolla ilman päivityksiä
+export const FUEL_SECONDS = 33; // tankin kesto perusautolla ilman päivityksiä
 
 export const COLORS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#ec407a', '#6d4c41', '#546e7a'];
 
@@ -448,13 +448,16 @@ export function upgradeCost(vid, lvl) {
 
 // Virityksen vaikutus tasolla l: ensimmäiset tasot tuntuvat eniten (taso 1 = 18 %, 3 = 47 %, 5 = 68 %, 10 = 100 % koko hyödystä)
 export const gain = l => (1 - Math.pow(0.86, l || 0)) / (1 - Math.pow(0.86, MAX_LVL));
+// Autojen yleinen laiskuus: vääntö ja huippunopeus suhteessa autojen omiin arvoihin (1 = alkuperäinen),
+// gain = kuinka paljon täysi moottoriviritys lisää vääntöä
+export const LAZY = { torque: 0.9, speed: 0.92, gain: 1.1 };
 export function applyUpgrades(def, lv = {}) {
   const e = gain(lv.engine), s = gain(lv.susp), t = gain(lv.tires), f = gain(lv.fuel);
   const susLen = def.susLen * (1 + 0.15 * s);
   return {
     mass: def.mass, wheelMass: def.wheelMass,
-    torque: def.torque * (1 + 1.7 * e),
-    maxSpeed: def.maxSpeed * (1 + 0.6 * e),
+    torque: def.torque * LAZY.torque * (1 + LAZY.gain * e),
+    maxSpeed: def.maxSpeed * LAZY.speed * (1 + 0.6 * e),
     airAcc: def.airAcc * (1 + 0.2 * e), airMax: def.airMax,
     // jousitus: pidempi joustovara, vahvempi vaimennus; soak = kuinka paljon laskeutumisesta imeytyy (0…1), ks. world.js
     k: def.k * (1 + 0.3 * s), zeta: def.zeta + 0.35 * s, susLen,
@@ -470,7 +473,7 @@ export function applyUpgrades(def, lv = {}) {
 export function upgradeInfo(vid, stat, l) {
   const d = VEHICLES[vid], p = applyUpgrades(d, { [stat]: l }), pc = v => `+${Math.round(v * 100)} %`;
   switch (stat) {
-    case 'engine': return `${Math.round(p.maxSpeed * 3.6)} km/h` + (l ? `, vääntö ${pc(p.torque / d.torque - 1)}` : '');
+    case 'engine': return `${Math.round(p.maxSpeed * 3.6)} km/h` + (l ? `, vääntö ${pc(p.torque / (d.torque * LAZY.torque) - 1)}` : '');
     case 'susp': return `joustoa ${Math.round(p.travel * 100)} cm` + (l ? `, pomppiminen −${Math.round(p.soak * 85)} %` : '');
     case 'tires': return l ? `pito ${pc(p.grip / d.grip - 1)}, mudan vastus −${Math.round((1 - p.mud) * 100)} %` : 'vakiorenkaat';
     case 'fuel': return `tankki riittää ${Math.round(FUEL_SECONDS / p.fuelUse)} s`;
